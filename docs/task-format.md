@@ -96,8 +96,11 @@ Treść pod frontmatterem składa się z sekcji drugiego poziomu, w tej kolejno�
 4. `## Log wykonania` — historia pracy, tylko dopisywana.
 
 - Nagłówki muszą brzmieć dokładnie tak jak wyżej. Brakująca sekcja jest traktowana jako pusta
-  i dodawana przy zapisie.
+  i dodawana przy zapisie. Nieznany nagłówek `## `, powtórzona sekcja albo tekst przed pierwszą
+  sekcją to błąd odczytu.
 - Treść sekcji to dowolny Markdown, ale bez nagłówków drugiego poziomu (`## `), które zaczynałyby
   nową sekcję. Nagłówki `###` i niższe są dozwolone.
 - Wpis w logu to jedna linia listy: `- YYYY-MM-DD HH:MM — treść` (czas lokalny). Nowe wpisy
   trafiają na koniec sekcji.
+- Utworzenie zadania dodaje wpis `utworzono zadanie`, a każda zmiana statusu wpis
+  `status: <stary> → <nowy>`.

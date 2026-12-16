@@ -1,0 +1,177 @@
+"""Przechowywanie zadań jako notatek w vaulcie (aktywne i archiwum)."""
+
+from __future__ import annotations
+
+import builtins
+import os
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+from jarvis.tasks.model import (
+    ALLOWED_TRANSITIONS,
+    DEFAULT_AGENT,
+    DEFAULT_PRIORITY,
+    PRIORITIES,
+    STATUSES,
+    Task,
+)
+from jarvis.tasks.parser import ID_PATTERN, TaskFormatError, read_task, serialize_task
+
+TASKS_DIR = "20 Zadania"
+ACTIVE_DIR = "Aktywne"
+ARCHIVE_DIR = "Archiwum"
+CREATED_LOG_ENTRY = "utworzono zadanie"
+
+
+class TaskNotFoundError(LookupError):
+    """Nie ma zadania o podanym identyfikatorze."""
+
+
+class InvalidTransitionError(ValueError):
+    """Zmiana statusu niezgodna z dozwolonymi przejściami."""
+
+
+class TaskStore:
+    """Zadania w `<vault>/20 Zadania/Aktywne/`; zadania `done` w `Archiwum/`.
+
+    `clock` zwraca bieżący czas lokalny (w testach można podać stały).
+    """
+
+    def __init__(self, vault_dir: Path, clock: Callable[[], datetime] = datetime.now) -> None:
+        self.active_dir = vault_dir / TASKS_DIR / ACTIVE_DIR
+        self.archive_dir = vault_dir / TASKS_DIR / ARCHIVE_DIR
+        self._clock = clock
+
+    def create(
+        self,
+        title: str,
+        goal: str = "",
+        criteria: str = "",
+        notes: str = "",
+        agent: str = DEFAULT_AGENT,
+        priority: str = DEFAULT_PRIORITY,
+    ) -> Task:
+        """Utwórz nowe zadanie `todo` z kolejnym wolnym identyfikatorem."""
+        if not title.strip() or "\n" in title:
+            raise ValueError("Tytuł zadania musi być niepustym tekstem w jednej linii.")
+        if priority not in PRIORITIES:
+            raise ValueError(f"Niedozwolony priorytet {priority!r}.")
+        now = self._clock()
+        task = Task(
+            id=self._next_id(),
+            title=title,
+            status="todo",
+            created=now.date(),
+            updated=now.date(),
+            agent=agent,
+            priority=priority,
+            goal=goal.strip("\n"),
+            criteria=criteria.strip("\n"),
+            notes=notes.strip("\n"),
+            log=_log_line(now, CREATED_LOG_ENTRY),
+        )
+        self.active_dir.mkdir(parents=True, exist_ok=True)
+        with (self.active_dir / f"{task.id}.md").open("x", encoding="utf-8", newline="\n") as file:
+            file.write(serialize_task(task))
+        return task
+
+    def get(self, task_id: str) -> Task:
+        """Zwróć zadanie o podanym identyfikatorze (aktywne lub z archiwum)."""
+        return _read_checked(self._path(task_id))
+
+    def list(self, status: str | None = None) -> builtins.list[Task]:
+        """Zwróć zadania z obu folderów posortowane po `id`, opcjonalnie tylko o danym statusie."""
+        if status is not None and status not in STATUSES:
+            raise ValueError(f"Nieznany status {status!r}.")
+        tasks = [_read_checked(path) for path in self._task_files()]
+        tasks.sort(key=lambda task: task.id)
+        return [task for task in tasks if status is None or task.status == status]
+
+    def update_status(self, task_id: str, new_status: str) -> Task:
+        """Zmień status zgodnie z dozwolonymi przejściami; `done` przenosi zadanie do archiwum."""
+        path = self._path(task_id)
+        task = _read_checked(path)
+        if new_status not in ALLOWED_TRANSITIONS.get(task.status, frozenset()):
+            raise InvalidTransitionError(
+                f"Zadanie {task_id}: niedozwolone przejście '{task.status}' → '{new_status}'."
+            )
+        now = self._clock()
+        changed = replace(
+            task,
+            status=new_status,
+            updated=now.date(),
+            log=_append(task.log, _log_line(now, f"status: {task.status} → {new_status}")),
+        )
+        if new_status == "done":
+            self.archive_dir.mkdir(parents=True, exist_ok=True)
+            _write(self.archive_dir / path.name, changed)
+            path.unlink()
+        else:
+            _write(path, changed)
+        return changed
+
+    def append_log(self, task_id: str, text: str) -> Task:
+        """Dopisz wpis `- YYYY-MM-DD HH:MM — text` na koniec logu wykonania."""
+        if not text.strip() or "\n" in text:
+            raise ValueError("Wpis logu musi być niepustym tekstem w jednej linii.")
+        path = self._path(task_id)
+        task = _read_checked(path)
+        now = self._clock()
+        changed = replace(
+            task, updated=now.date(), log=_append(task.log, _log_line(now, text.strip()))
+        )
+        _write(path, changed)
+        return changed
+
+    def _path(self, task_id: str) -> Path:
+        """Ścieżka pliku zadania; najpierw folder aktywnych, potem archiwum."""
+        if not ID_PATTERN.fullmatch(task_id):
+            raise TaskNotFoundError(f"Niepoprawny identyfikator zadania {task_id!r}.")
+        for folder in (self.active_dir, self.archive_dir):
+            path = folder / f"{task_id}.md"
+            if path.is_file():
+                return path
+        raise TaskNotFoundError(f"Nie znaleziono zadania {task_id}.")
+
+    def _task_files(self) -> builtins.list[Path]:
+        """Pliki `T-NNNN.md` z folderu aktywnych i archiwum."""
+        return [
+            path
+            for folder in (self.active_dir, self.archive_dir)
+            if folder.is_dir()
+            for path in folder.glob("T-*.md")
+            if ID_PATTERN.fullmatch(path.stem)
+        ]
+
+    def _next_id(self) -> str:
+        """Kolejny identyfikator po największym istniejącym (w obu folderach)."""
+        numbers = [int(path.stem[2:]) for path in self._task_files()]
+        number = max(numbers, default=0) + 1
+        if number > 9999:
+            raise ValueError("Wyczerpano identyfikatory zadań (T-9999).")
+        return f"T-{number:04d}"
+
+
+def _read_checked(path: Path) -> Task:
+    """Wczytaj zadanie i sprawdź, że `id` zgadza się z nazwą pliku."""
+    task = read_task(path)
+    if task.id != path.stem:
+        raise TaskFormatError(f"{path.name}: pole 'id' ({task.id}) różni się od nazwy pliku.")
+    return task
+
+
+def _write(path: Path, task: Task) -> None:
+    """Zapisz zadanie atomowo (plik tymczasowy + zamiana)."""
+    temp = path.with_name(f".{path.name}.tmp")
+    temp.write_text(serialize_task(task), encoding="utf-8", newline="\n")
+    os.replace(temp, path)
+
+
+def _log_line(moment: datetime, text: str) -> str:
+    return f"- {moment:%Y-%m-%d %H:%M} — {text}"
+
+
+def _append(log: str, line: str) -> str:
+    return f"{log}\n{line}" if log else line
