@@ -1,5 +1,7 @@
 """Testy TaskStore na tymczasowym vaulcie."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from jarvis.tasks import (
     ALLOWED_TRANSITIONS,
     STATUSES,
     InvalidTransitionError,
+    TaskClaimError,
     TaskFormatError,
     TaskNotFoundError,
     TaskStore,
@@ -262,3 +265,94 @@ def test_written_note_has_unix_newlines(store: TaskStore, tmp_path: Path) -> Non
     raw = (active(tmp_path) / "T-0001.md").read_bytes()
     assert b"\r\n" not in raw
     assert not list(active(tmp_path).glob(".*.tmp"))
+
+
+# --- claim (2.4) ---
+
+
+def lock_file(tmp_path: Path, task_id: str = "T-0001") -> Path:
+    return active(tmp_path) / f".{task_id}.lock"
+
+
+def test_claim_moves_todo_to_in_progress_and_removes_lock(store: TaskStore, tmp_path: Path) -> None:
+    store.create("Eksport PDF")
+
+    task = store.claim("T-0001")
+
+    assert task.status == "in_progress"
+    assert store.get("T-0001") == task
+    assert task.log.splitlines()[-1] == "- 2026-12-16 14:05 — status: todo → in_progress"
+    assert not lock_file(tmp_path).exists()
+
+
+def test_second_claim_of_same_task_fails(store: TaskStore, tmp_path: Path) -> None:
+    store.create("Eksport PDF")
+    store.claim("T-0001")
+
+    with pytest.raises(TaskClaimError, match="T-0001.*in_progress"):
+        store.claim("T-0001")
+
+    assert store.get("T-0001").status == "in_progress"
+    assert not lock_file(tmp_path).exists()
+
+
+def test_claim_fails_while_lock_file_exists(store: TaskStore, tmp_path: Path) -> None:
+    store.create("Eksport PDF")
+    lock_file(tmp_path).touch()
+
+    with pytest.raises(TaskClaimError, match="zajmowane"):
+        store.claim("T-0001")
+
+    assert store.get("T-0001").status == "todo"
+    assert lock_file(tmp_path).exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [["in_progress"], ["in_progress", "review"], ["blocked"], ["in_progress", "review", "done"]],
+)
+def test_claim_requires_todo_status(store: TaskStore, tmp_path: Path, path: list[str]) -> None:
+    store.create("Eksport PDF")
+    move_to(store, "T-0001", *path)
+
+    with pytest.raises(TaskClaimError, match="wymagany 'todo'"):
+        store.claim("T-0001")
+
+    assert store.get("T-0001").status == path[-1]
+    assert not lock_file(tmp_path).exists()
+
+
+def test_claim_after_unblock_succeeds(store: TaskStore) -> None:
+    store.create("Eksport PDF")
+    move_to(store, "T-0001", "in_progress", "blocked", "todo")
+
+    assert store.claim("T-0001").status == "in_progress"
+
+
+def test_claim_unknown_task_raises_not_found(store: TaskStore, tmp_path: Path) -> None:
+    with pytest.raises(TaskNotFoundError):
+        store.claim("T-0042")
+    with pytest.raises(TaskNotFoundError):
+        store.claim("../T-0001")
+
+
+def test_concurrent_claims_only_one_succeeds(store: TaskStore, tmp_path: Path) -> None:
+    store.create("Eksport PDF")
+    attempts = 8
+    barrier = threading.Barrier(attempts)
+
+    def attempt() -> str:
+        barrier.wait()
+        try:
+            store.claim("T-0001")
+        except TaskClaimError:
+            return "error"
+        return "ok"
+
+    with ThreadPoolExecutor(max_workers=attempts) as pool:
+        results = list(pool.map(lambda _: attempt(), range(attempts)))
+
+    assert results.count("ok") == 1
+    assert results.count("error") == attempts - 1
+    assert store.get("T-0001").status == "in_progress"
+    assert not lock_file(tmp_path).exists()

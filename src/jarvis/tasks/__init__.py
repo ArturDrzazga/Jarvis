@@ -10,7 +10,12 @@ from jarvis.tasks.model import (
     Task,
 )
 from jarvis.tasks.parser import TaskFormatError, parse_task, read_task, serialize_task
-from jarvis.tasks.store import InvalidTransitionError, TaskNotFoundError, TaskStore
+from jarvis.tasks.store import (
+    InvalidTransitionError,
+    TaskClaimError,
+    TaskNotFoundError,
+    TaskStore,
+)
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
@@ -21,6 +26,7 @@ __all__ = [
     "SECTIONS",
     "STATUSES",
     "Task",
+    "TaskClaimError",
     "TaskFormatError",
     "TaskNotFoundError",
     "TaskStore",

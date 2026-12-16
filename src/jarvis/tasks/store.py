@@ -33,6 +33,10 @@ class InvalidTransitionError(ValueError):
     """Zmiana statusu niezgodna z dozwolonymi przejściami."""
 
 
+class TaskClaimError(RuntimeError):
+    """Zadania nie można zająć: nie jest `todo` albo zajmuje je ktoś inny."""
+
+
 class TaskStore:
     """Zadania w `<vault>/20 Zadania/Aktywne/`; zadania `done` w `Archiwum/`.
 
@@ -111,6 +115,32 @@ class TaskStore:
         else:
             _write(path, changed)
         return changed
+
+    def claim(self, task_id: str) -> Task:
+        """Zajmij zadanie: `todo → in_progress` pod plikiem blokady `.<id>.lock`.
+
+        Blokada obejmuje odczyt, sprawdzenie statusu i zapis, więc z kilku równoczesnych
+        wywołań tylko jedno się powiedzie. Pozostałe (i każde późniejsze, bo status nie jest
+        już `todo`) kończą się `TaskClaimError`.
+        """
+        self._path(task_id)
+        self.active_dir.mkdir(parents=True, exist_ok=True)
+        lock = self.active_dir / f".{task_id}.lock"
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            raise TaskClaimError(
+                f"Zadanie {task_id} jest właśnie zajmowane (plik blokady {lock})."
+            ) from None
+        try:
+            task = self.get(task_id)
+            if task.status != "todo":
+                raise TaskClaimError(
+                    f"Zadania {task_id} nie można zająć: status '{task.status}', wymagany 'todo'."
+                )
+            return self.update_status(task_id, "in_progress")
+        finally:
+            lock.unlink()
 
     def append_log(self, task_id: str, text: str) -> Task:
         """Dopisz wpis `- YYYY-MM-DD HH:MM — text` na koniec logu wykonania."""

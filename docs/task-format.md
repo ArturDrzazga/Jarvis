@@ -86,6 +86,14 @@ todo ──► in_progress ──► review ──► done
 Każde inne przejście, także do tego samego statusu, jest błędem. Nowe zadanie zawsze ma status
 `todo`.
 
+### Zajmowanie zadania
+
+Agent bierze zadanie do pracy przez `claim`: przejście `todo → in_progress` wykonane pod plikiem
+blokady `.<id>.lock` (np. `.T-0001.lock`) w folderze `Aktywne/`. Plik tworzony jest atomowo
+i usuwany zaraz po zapisie, więc z kilku równoczesnych prób zajęcia udaje się tylko jedna.
+Zajęcie zadania o statusie innym niż `todo` (także ponowne zajęcie) albo zadania, którego plik
+blokady istnieje, to błąd.
+
 ## Sekcje
 
 Treść pod frontmatterem składa się z sekcji drugiego poziomu, w tej kolejności:
