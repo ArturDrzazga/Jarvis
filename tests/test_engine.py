@@ -10,6 +10,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage
 
 from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
 from jarvis.tasks import TaskStore
+from jarvis.usage import UsageLog
 
 
 class FakeQuery:
@@ -37,7 +38,12 @@ class FakeQuery:
 
 
 def make_engine(tmp_path: Path, fake: FakeQuery) -> ConversationEngine:
-    return ConversationEngine(TaskStore(tmp_path / "vault"), tmp_path / "private", query_fn=fake)
+    return ConversationEngine(
+        TaskStore(tmp_path / "vault"),
+        tmp_path / "private",
+        UsageLog(tmp_path / "logs"),
+        query_fn=fake,
+    )
 
 
 def test_prompt_from_private_file(tmp_path: Path) -> None:

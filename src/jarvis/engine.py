@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, create_sdk_mcp_server, query
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKError,
+    RateLimitEvent,
+    ResultError,
+    ResultMessage,
+    create_sdk_mcp_server,
+    query,
+)
 from claude_agent_sdk.types import McpSdkServerConfig
 
 from jarvis.tasks import TaskStore
 from jarvis.tools import SERVER_NAME, TOOL_NAMES, build_tools
+from jarvis.usage import UsageLog
 
 PROMPT_FILE = Path("prompts") / "jarvis.md"
 DEFAULT_SYSTEM_PROMPT = "Jesteś Jarvisem, asystentem. Rozmawiasz po polsku i odpowiadasz zwięźle."
@@ -19,15 +32,90 @@ BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
 ALLOWED_TOOLS = (*BUILTIN_TOOLS, *(f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES))
 
+COMPONENT = "jarvis"
+RATE_LIMIT_STATUS = 429
+
+OUTCOME_OK = "ok"
+OUTCOME_RATE_LIMIT = "rate_limit"
+OUTCOME_MODEL_ERROR = "model_error"
+OUTCOME_FAILURE = "failure"
+
+RATE_LIMIT_TEXT = "Wyczerpałem limit rozmów z modelem. Spróbuj ponownie {when}."
+MODEL_ERROR_TEXT = (
+    "Nie mogę teraz połączyć się z modelem. Sprawdź połączenie z internetem "
+    "i spróbuj ponownie za chwilę."
+)
+
 QueryFn = Callable[..., AsyncIterator[Any]]
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class Reply:
-    """Odpowiedź Jarvisa i identyfikator sesji do kontynuacji rozmowy."""
+    """Odpowiedź Jarvisa, identyfikator sesji do kontynuacji rozmowy i wynik wywołania.
 
-    session_id: str
+    `session_id` to `None`, gdy nowa rozmowa nie doszła do skutku (błąd przed wynikiem).
+    `outcome`: `ok`, `rate_limit` albo `model_error`.
+    """
+
+    session_id: str | None
     text: str
+    outcome: str = OUTCOME_OK
+
+
+class _Turn:
+    """Sygnały z jednej tury SDK potrzebne do rozpoznania limitu i błędów."""
+
+    def __init__(self, session_id: str | None) -> None:
+        self.session_id = session_id
+        self.result: ResultMessage | None = None
+        self.failed = False
+        self.rate_limited = False
+        self.resets_at: int | None = None
+
+    def observe(self, item: object) -> None:
+        """Zapamiętaj to, co ważne w wiadomości ze strumienia SDK."""
+        if isinstance(item, RateLimitEvent):
+            info = item.rate_limit_info
+            self.resets_at = info.resets_at or self.resets_at
+            self.rate_limited = self.rate_limited or info.status == "rejected"
+        elif isinstance(item, AssistantMessage) and item.error is not None:
+            self.failed = True
+            self.rate_limited = self.rate_limited or item.error == "rate_limit"
+        elif isinstance(item, ResultMessage):
+            self.result = item
+            self.session_id = item.session_id or self.session_id
+            self.failed = self.failed or item.is_error
+            self._status(item.api_error_status)
+
+    def observe_error(self, error: Exception) -> None:
+        """Zapamiętaj wyjątek SDK lub sieci (tura nieudana)."""
+        self.failed = True
+        if isinstance(error, ResultError):
+            self.session_id = error.session_id or self.session_id
+            self._status(error.api_error_status)
+
+    def _status(self, status: int | None) -> None:
+        self.rate_limited = self.rate_limited or status == RATE_LIMIT_STATUS
+
+    def reply(self) -> Reply:
+        """Odpowiedź dla użytkownika; przy błędzie limitu lub sieci komunikat po polsku."""
+        if self.result is not None and not self.failed:
+            return Reply(self.session_id or None, self.result.result or "")
+        if not self.failed:
+            raise RuntimeError("SDK nie zwróciło wyniku rozmowy.")
+        if self.rate_limited:
+            text = RATE_LIMIT_TEXT.format(when=reset_hint(self.resets_at))
+            return Reply(self.session_id or None, text, OUTCOME_RATE_LIMIT)
+        return Reply(self.session_id or None, MODEL_ERROR_TEXT, OUTCOME_MODEL_ERROR)
+
+
+def reset_hint(resets_at: int | None) -> str:
+    """Kiedy ponowić: `po HH:MM` (czas lokalny), gdy znany moment odnowienia limitu."""
+    if resets_at is None:
+        return "później"
+    return "po " + datetime.fromtimestamp(resets_at).strftime("%H:%M")
 
 
 def load_system_prompt(private_dir: Path) -> str:
@@ -60,12 +148,21 @@ def build_options(
 class ConversationEngine:
     """Rozmowy z Jarvisem; każda tura to wywołanie SDK, kontynuacja przez `resume`.
 
+    Każde wywołanie modelu trafia do licznika `usage`. Błąd limitu lub sieci
+    nie przerywa działania: `chat` zwraca wtedy komunikat po polsku.
     `query_fn` domyślnie to `claude_agent_sdk.query` (w testach można podać atrapę).
     """
 
-    def __init__(self, store: TaskStore, private_dir: Path, query_fn: QueryFn = query) -> None:
+    def __init__(
+        self,
+        store: TaskStore,
+        private_dir: Path,
+        usage: UsageLog,
+        query_fn: QueryFn = query,
+    ) -> None:
         self.system_prompt = load_system_prompt(private_dir)
         self.server = create_sdk_mcp_server(name=SERVER_NAME, tools=build_tools(store))
+        self.usage = usage
         self._query = query_fn
 
     def options(self, session_id: str | None = None) -> ClaudeAgentOptions:
@@ -73,11 +170,27 @@ class ConversationEngine:
         return build_options(self.system_prompt, self.server, resume=session_id)
 
     async def chat(self, message: str, session_id: str | None = None) -> Reply:
-        """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę."""
-        result: ResultMessage | None = None
-        async for item in self._query(prompt=message, options=self.options(session_id)):
-            if isinstance(item, ResultMessage):
-                result = item
-        if result is None:
-            raise RuntimeError("SDK nie zwróciło wyniku rozmowy.")
-        return Reply(session_id=result.session_id, text=result.result or "")
+        """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę.
+
+        Wywołanie zapisuje wpis w liczniku także wtedy, gdy kończy się wyjątkiem.
+        """
+        turn = _Turn(session_id)
+        outcome = OUTCOME_FAILURE
+        started = time.perf_counter()
+        try:
+            await self._run(turn, message, session_id)
+            reply = turn.reply()
+            outcome = reply.outcome
+        finally:
+            duration_ms = round((time.perf_counter() - started) * 1000)
+            self.usage.record(COMPONENT, duration_ms, outcome, session_id=turn.session_id)
+        return reply
+
+    async def _run(self, turn: _Turn, message: str, session_id: str | None) -> None:
+        """Przekaż wiadomości SDK do `turn`; błąd SDK lub sieci oznacza turę jako nieudaną."""
+        try:
+            async for item in self._query(prompt=message, options=self.options(session_id)):
+                turn.observe(item)
+        except (ClaudeSDKError, OSError) as error:
+            logger.warning("Błąd wywołania modelu: %s: %s", type(error).__name__, error)
+            turn.observe_error(error)
