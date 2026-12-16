@@ -1,0 +1,115 @@
+"""Konfiguracja Jarvisa ze zmiennych środowiskowych i pliku `.env`."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+REPO_DIR = Path(__file__).resolve().parents[2]
+DEFAULT_ENV_FILE = REPO_DIR / ".env"
+
+ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost"})
+LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+DEFAULT_PRIVATE_DIR = "./private"
+DEFAULT_LOG_DIR = "./logs"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+DEFAULT_LOG_LEVEL = "INFO"
+
+
+class ConfigError(ValueError):
+    """Błąd konfiguracji z komunikatem dla użytkownika (po polsku)."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Ustawienia Jarvisa po walidacji."""
+
+    vault_dir: Path
+    private_dir: Path
+    log_dir: Path
+    host: str
+    port: int
+    local_token: str | None
+    friday_workdir: Path
+    log_level: str
+
+
+def load_settings(
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = DEFAULT_ENV_FILE,
+) -> Settings:
+    """Wczytaj ustawienia z `env_file` i `environ` (środowisko ma pierwszeństwo).
+
+    `environ` domyślnie to `os.environ`; `env_file=None` pomija plik `.env`.
+    Ścieżki względne są liczone od katalogu repo.
+    """
+    values = _merge(environ if environ is not None else os.environ, env_file)
+    vault = values.get("JARVIS_VAULT_DIR")
+    if not vault:
+        raise ConfigError(
+            "Brak zmiennej JARVIS_VAULT_DIR. Ustaw ją w pliku .env "
+            "(ścieżka do vaulta Obsidiana, wzór w .env.example)."
+        )
+    return Settings(
+        vault_dir=_path(vault),
+        private_dir=_path(values.get("JARVIS_PRIVATE_DIR") or DEFAULT_PRIVATE_DIR),
+        log_dir=_path(values.get("JARVIS_LOG_DIR") or DEFAULT_LOG_DIR),
+        host=_host(values.get("JARVIS_HOST") or DEFAULT_HOST),
+        port=_port(values.get("JARVIS_PORT")),
+        local_token=values.get("JARVIS_LOCAL_TOKEN") or None,
+        friday_workdir=_path(values.get("FRIDAY_WORKDIR") or str(REPO_DIR)),
+        log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
+    )
+
+
+def _merge(environ: Mapping[str, str], env_file: Path | None) -> dict[str, str]:
+    """Połącz wartości z pliku `.env` i środowiska; środowisko wygrywa."""
+    merged: dict[str, str] = {}
+    if env_file is not None and env_file.is_file():
+        merged.update({k: v for k, v in dotenv_values(env_file).items() if v is not None})
+    merged.update(environ)
+    return {k: v.strip() for k, v in merged.items()}
+
+
+def _path(raw: str) -> Path:
+    """Zamień tekst na ścieżkę bezwzględną (względną liczymy od repo)."""
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else (REPO_DIR / path).resolve()
+
+
+def _host(raw: str) -> str:
+    """Dopuść wyłącznie adresy lokalne."""
+    if raw not in ALLOWED_HOSTS:
+        raise ConfigError(
+            f"JARVIS_HOST={raw!r} jest niedozwolony. Jarvis nasłuchuje tylko na "
+            "127.0.0.1 lub localhost."
+        )
+    return raw
+
+
+def _port(raw: str | None) -> int:
+    """Sparsuj numer portu (1–65535)."""
+    if not raw:
+        return DEFAULT_PORT
+    try:
+        port = int(raw)
+    except ValueError:
+        raise ConfigError(f"JARVIS_PORT={raw!r} nie jest liczbą.") from None
+    if not 1 <= port <= 65535:
+        raise ConfigError(f"JARVIS_PORT={port} jest poza zakresem 1–65535.")
+    return port
+
+
+def _log_level(raw: str) -> str:
+    """Sprawdź poziom logowania."""
+    level = raw.upper()
+    if level not in LOG_LEVELS:
+        allowed = ", ".join(sorted(LOG_LEVELS))
+        raise ConfigError(f"JARVIS_LOG_LEVEL={raw!r} jest nieznany. Dozwolone: {allowed}.")
+    return level

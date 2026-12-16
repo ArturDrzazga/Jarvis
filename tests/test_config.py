@@ -1,0 +1,118 @@
+"""Testy konfiguracji (`jarvis.config`)."""
+
+from pathlib import Path
+
+import pytest
+
+from jarvis.config import REPO_DIR, ConfigError, Settings, load_settings
+
+
+def _load(tmp_path: Path, **env: str) -> Settings:
+    """Wczytaj ustawienia tylko z podanych zmiennych, bez pliku `.env`."""
+    environ = {"JARVIS_VAULT_DIR": str(tmp_path / "vault"), **env}
+    return load_settings(environ=environ, env_file=None)
+
+
+def test_defaults(tmp_path: Path) -> None:
+    settings = _load(tmp_path)
+    assert settings.vault_dir == tmp_path / "vault"
+    assert settings.private_dir == REPO_DIR / "private"
+    assert settings.log_dir == REPO_DIR / "logs"
+    assert settings.host == "127.0.0.1"
+    assert settings.port == 8765
+    assert settings.local_token is None
+    assert settings.friday_workdir == REPO_DIR
+    assert settings.log_level == "INFO"
+
+
+def test_overrides(tmp_path: Path) -> None:
+    settings = _load(
+        tmp_path,
+        JARVIS_PRIVATE_DIR=str(tmp_path / "priv"),
+        JARVIS_LOG_DIR=str(tmp_path / "logs"),
+        JARVIS_HOST="localhost",
+        JARVIS_PORT="9000",
+        JARVIS_LOCAL_TOKEN="sekret",
+        FRIDAY_WORKDIR=str(tmp_path / "work"),
+        JARVIS_LOG_LEVEL="debug",
+    )
+    assert settings.private_dir == tmp_path / "priv"
+    assert settings.log_dir == tmp_path / "logs"
+    assert settings.host == "localhost"
+    assert settings.port == 9000
+    assert settings.local_token == "sekret"
+    assert settings.friday_workdir == tmp_path / "work"
+    assert settings.log_level == "DEBUG"
+
+
+def test_relative_paths_resolve_from_repo(tmp_path: Path) -> None:
+    settings = _load(tmp_path, JARVIS_LOG_DIR="custom/logs")
+    assert settings.log_dir == REPO_DIR / "custom" / "logs"
+
+
+def test_empty_values_use_defaults(tmp_path: Path) -> None:
+    settings = _load(tmp_path, JARVIS_PORT="", JARVIS_LOCAL_TOKEN="", FRIDAY_WORKDIR="")
+    assert settings.port == 8765
+    assert settings.local_token is None
+    assert settings.friday_workdir == REPO_DIR
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.10", "example.com", "::"])
+def test_non_local_host_rejected(tmp_path: Path, host: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_HOST"):
+        _load(tmp_path, JARVIS_HOST=host)
+
+
+def test_missing_vault_dir_gives_readable_error() -> None:
+    with pytest.raises(ConfigError, match="Brak zmiennej JARVIS_VAULT_DIR"):
+        load_settings(environ={}, env_file=None)
+
+
+def test_blank_vault_dir_gives_readable_error() -> None:
+    with pytest.raises(ConfigError, match="Brak zmiennej JARVIS_VAULT_DIR"):
+        load_settings(environ={"JARVIS_VAULT_DIR": "  "}, env_file=None)
+
+
+@pytest.mark.parametrize("port", ["abc", "0", "70000"])
+def test_invalid_port_rejected(tmp_path: Path, port: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_PORT"):
+        _load(tmp_path, JARVIS_PORT=port)
+
+
+def test_invalid_log_level_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_LOG_LEVEL"):
+        _load(tmp_path, JARVIS_LOG_LEVEL="loud")
+
+
+def test_env_file_is_read_and_environ_wins(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"JARVIS_VAULT_DIR={tmp_path / 'vault'}\nJARVIS_PORT=9100\nJARVIS_LOG_LEVEL=WARNING\n",
+        encoding="utf-8",
+    )
+    settings = load_settings(environ={"JARVIS_PORT": "9200"}, env_file=env_file)
+    assert settings.vault_dir == tmp_path / "vault"
+    assert settings.log_level == "WARNING"
+    assert settings.port == 9200
+
+
+def test_missing_env_file_is_ignored(tmp_path: Path) -> None:
+    settings = load_settings(
+        environ={"JARVIS_VAULT_DIR": str(tmp_path)}, env_file=tmp_path / "brak.env"
+    )
+    assert settings.vault_dir == tmp_path
+
+
+def test_env_example_lists_every_variable() -> None:
+    text = (REPO_DIR / ".env.example").read_text(encoding="utf-8")
+    for name in (
+        "JARVIS_VAULT_DIR",
+        "JARVIS_PRIVATE_DIR",
+        "JARVIS_LOG_DIR",
+        "JARVIS_HOST",
+        "JARVIS_PORT",
+        "JARVIS_LOCAL_TOKEN",
+        "FRIDAY_WORKDIR",
+        "JARVIS_LOG_LEVEL",
+    ):
+        assert f"\n{name}=" in text
