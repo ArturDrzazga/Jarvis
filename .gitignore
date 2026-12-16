@@ -1,0 +1,37 @@
+# --- Prywatne: instrukcje i plany ---
+CLAUDE.md
+CLAUDE.local.md
+PLAN.md
+PROGRESS.md
+SETUP.md
+.claude/
+private/
+
+# --- Sekrety i konfiguracja lokalna ---
+.env
+.env.*
+!.env.example
+
+# --- Dane, modele, logi ---
+models/
+logs/
+*.sqlite
+*.db
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# --- IDE / system ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
