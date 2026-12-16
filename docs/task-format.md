@@ -1,0 +1,103 @@
+# Format zadania
+
+Zadanie Jarvisa to jedna notatka Markdown w vaulcie Obsidiana. Notatka ma frontmatter YAML
+z metadanymi i cztery stałe sekcje z treścią.
+
+Aktywne zadania leżą w `JARVIS_VAULT_DIR/20 Zadania/Aktywne/`, zakończone (`done`)
+w `JARVIS_VAULT_DIR/20 Zadania/Archiwum/`. Nazwa pliku to identyfikator zadania z rozszerzeniem
+`.md`, np. `T-0001.md`.
+
+## Przykład
+
+```markdown
+---
+id: T-0001
+title: Dodać eksport raportu do PDF
+status: todo
+agent: friday
+priority: normal
+created: "2026-12-16"
+updated: "2026-12-16"
+---
+
+## Cel
+
+Raport dzienny można zapisać jako PDF.
+
+## Kryteria ukończenia
+
+- polecenie `jarvis report --pdf` tworzy plik PDF
+- testy przechodzą
+
+## Notatki
+
+## Log wykonania
+
+- 2026-12-16 14:05 — utworzono zadanie
+```
+
+## Frontmatter
+
+| Pole | Wymagane | Wartości | Domyślnie |
+|---|---|---|---|
+| `id` | tak | `T-` i cztery cyfry, np. `T-0001`; unikalny w vaulcie | — |
+| `title` | tak | niepusty tekst w jednej linii | — |
+| `status` | tak | `todo`, `in_progress`, `review`, `done`, `blocked` | — |
+| `agent` | nie | nazwa agenta, który wykonuje zadanie | `friday` |
+| `priority` | nie | `low`, `normal`, `high` | `normal` |
+| `created` | tak | data `YYYY-MM-DD` | — |
+| `updated` | tak | data `YYYY-MM-DD`, nie wcześniejsza niż `created` | — |
+
+- Brak wymaganego pola albo niedozwolona wartość to błąd odczytu z nazwą pola i pliku.
+- Daty można zapisać z cudzysłowem (`"2026-12-16"`) lub bez; przy zapisie używany jest cudzysłów,
+  tak jak w szablonie `90 Szablony/zadanie.md`.
+- Pola spoza tabeli (np. `tags` dodane w Obsidianie) nie należą do formatu, ale są zachowywane
+  bez zmian przy zapisie.
+- Każda zmiana zadania (status, log) ustawia `updated` na bieżącą datę.
+
+## Statusy i przejścia
+
+| Status | Znaczenie |
+|---|---|
+| `todo` | czeka na wykonanie |
+| `in_progress` | agent pracuje nad zadaniem |
+| `review` | praca skończona, czeka na recenzję |
+| `done` | zatwierdzone i zakończone |
+| `blocked` | wstrzymane, potrzebna decyzja lub informacja |
+
+Dozwolone przejścia:
+
+| Z | Do |
+|---|---|
+| `todo` | `in_progress`, `blocked` |
+| `in_progress` | `review`, `blocked` |
+| `review` | `done`, `blocked` |
+| `blocked` | `todo` |
+| `done` | — (stan końcowy) |
+
+```
+todo ──► in_progress ──► review ──► done
+  │           │             │
+  └───────────┴──────┬──────┘
+                     ▼
+                  blocked ──► todo
+```
+
+Każde inne przejście, także do tego samego statusu, jest błędem. Nowe zadanie zawsze ma status
+`todo`.
+
+## Sekcje
+
+Treść pod frontmatterem składa się z sekcji drugiego poziomu, w tej kolejności:
+
+1. `## Cel` — co ma być osiągnięte, jednym lub kilkoma zdaniami.
+2. `## Kryteria ukończenia` — sprawdzalne warunki, najlepiej lista punktowana.
+3. `## Notatki` — kontekst, linki, ustalenia.
+4. `## Log wykonania` — historia pracy, tylko dopisywana.
+
+- Nagłówki muszą brzmieć dokładnie tak jak wyżej. Brakująca sekcja jest traktowana jako pusta
+  i dodawana przy zapisie.
+- Treść sekcji to dowolny Markdown, ale bez nagłówków drugiego poziomu (`## `), które zaczynałyby
+  nową sekcję. Nagłówki `###` i niższe są dozwolone.
+- Wpis w logu to jedna linia listy: `- YYYY-MM-DD HH:MM — treść` (czas lokalny). Nowe wpisy
+  trafiają na koniec sekcji.
