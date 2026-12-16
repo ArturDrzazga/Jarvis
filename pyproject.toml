@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.5",
 ]
 
 [build-system]
@@ -16,6 +17,7 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "types-pyyaml>=6.0.12.20261216",
 ]
 
 [tool.pytest.ini_options]
