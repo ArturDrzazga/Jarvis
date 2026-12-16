@@ -1,0 +1,126 @@
+"""Testy silnika rozmowy z atrapą SDK (bez modelu)."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock
+
+from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
+from jarvis.tasks import TaskStore
+
+
+class FakeQuery:
+    """Atrapa `claude_agent_sdk.query`: zapisuje wywołania i zwraca przygotowane wiadomości."""
+
+    def __init__(self, session_id: str = "sesja-1", result: str | None = "Dzień dobry.") -> None:
+        self.calls: list[tuple[str, ClaudeAgentOptions]] = []
+        self.messages: list[Any] = [
+            AssistantMessage(content=[TextBlock(text="Dzień dobry.")], model="m"),
+            ResultMessage(
+                subtype="success",
+                duration_ms=1,
+                duration_api_ms=1,
+                is_error=False,
+                num_turns=1,
+                session_id=session_id,
+                result=result,
+            ),
+        ]
+
+    async def __call__(self, *, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        self.calls.append((prompt, options))
+        for message in self.messages:
+            yield message
+
+
+def make_engine(tmp_path: Path, fake: FakeQuery) -> ConversationEngine:
+    return ConversationEngine(TaskStore(tmp_path / "vault"), tmp_path / "private", query_fn=fake)
+
+
+def test_prompt_from_private_file(tmp_path: Path) -> None:
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "jarvis.md").write_text("\nJesteś Jarvisem.\n", encoding="utf-8")
+    assert load_system_prompt(tmp_path) == "Jesteś Jarvisem."
+
+
+def test_default_prompt_when_file_missing(tmp_path: Path) -> None:
+    assert load_system_prompt(tmp_path) == DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_when_file_empty(tmp_path: Path) -> None:
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "jarvis.md").write_text("  \n", encoding="utf-8")
+    assert load_system_prompt(tmp_path) == DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_is_neutral() -> None:
+    assert "Friday" not in DEFAULT_SYSTEM_PROMPT
+    assert "Artur" not in DEFAULT_SYSTEM_PROMPT
+
+
+def test_tool_list_is_exact(tmp_path: Path) -> None:
+    options = make_engine(tmp_path, FakeQuery()).options()
+    assert options.tools == ["WebSearch", "WebFetch"]
+    assert list(options.mcp_servers) == ["jarvis"]  # type: ignore[arg-type]
+    assert options.strict_mcp_config is True
+    assert sorted(options.allowed_tools) == sorted(
+        [
+            "WebSearch",
+            "WebFetch",
+            "mcp__jarvis__create_task",
+            "mcp__jarvis__list_tasks",
+            "mcp__jarvis__show_task",
+        ]
+    )
+    assert options.permission_mode == "dontAsk"
+    for name in ("Bash", "Write", "Edit"):
+        assert name not in options.tools
+        assert name not in options.allowed_tools
+        assert name in options.disallowed_tools
+
+
+def test_options_ignore_disk_settings(tmp_path: Path) -> None:
+    options = make_engine(tmp_path, FakeQuery()).options()
+    assert options.setting_sources == []
+    assert options.env == {}
+
+
+def test_system_prompt_passed_to_sdk(tmp_path: Path) -> None:
+    (tmp_path / "private" / "prompts").mkdir(parents=True)
+    (tmp_path / "private" / "prompts" / "jarvis.md").write_text("Prompt.", encoding="utf-8")
+    fake = FakeQuery()
+    asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
+    assert fake.calls[0][1].system_prompt == "Prompt."
+
+
+def test_new_conversation_returns_session_id(tmp_path: Path) -> None:
+    fake = FakeQuery(session_id="abc")
+    reply = asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
+    assert (reply.session_id, reply.text) == ("abc", "Dzień dobry.")
+    prompt, options = fake.calls[0]
+    assert prompt == "Cześć"
+    assert options.resume is None
+
+
+def test_continuation_resumes_session(tmp_path: Path) -> None:
+    fake = FakeQuery(session_id="abc")
+    engine = make_engine(tmp_path, fake)
+    first = asyncio.run(engine.chat("Cześć"))
+    second = asyncio.run(engine.chat("A dalej?", session_id=first.session_id))
+    assert fake.calls[1][1].resume == "abc"
+    assert second.session_id == "abc"
+
+
+def test_empty_result_text(tmp_path: Path) -> None:
+    reply = asyncio.run(make_engine(tmp_path, FakeQuery(result=None)).chat("Cześć"))
+    assert reply.text == ""
+
+
+def test_missing_result_raises(tmp_path: Path) -> None:
+    fake = FakeQuery()
+    fake.messages = fake.messages[:1]
+    with pytest.raises(RuntimeError):
+        asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))

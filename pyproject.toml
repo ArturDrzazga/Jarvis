@@ -5,6 +5,7 @@ description = "Lokalny asystent Jarvis: rozmowa tekstem i głosem, zadania w vau
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "claude-agent-sdk>=0.2.195",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.5",
 ]
