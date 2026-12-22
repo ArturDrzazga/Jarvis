@@ -187,9 +187,10 @@ Trzy różne opcje, łatwo je pomylić:
 - Wnioski:
   - **Jarvis**: `setting_sources=[]` i własny prompt tekstowy. Inaczej przy uruchomieniu z
     katalogu repo wczytałby prywatne `CLAUDE.md` z zasadami Fridaya i ustawienia `.claude/`.
-  - **Friday (5.1)**: `cwd` = repo, `setting_sources=["project"]`, preset `claude_code`, żeby
-    działał według `CLAUDE.md` i uprawnień projektu. Bez `"user"`, żeby osobiste ustawienia
-    Artura nie wpływały na runner.
+  - **Friday (5.1, zmiana w 6.3)**: `cwd` = repo, preset `claude_code`, `setting_sources=[]`.
+    Ustawienia projektu (`.claude/settings.json`) poszerzałyby dozwolone komendy Bash ponad
+    listę runnera (np. `Bash(uv:*)` przepuszcza `uv run git commit`), a `CLAUDE.md` opisuje
+    inny przebieg pracy (commit, tag). Zasady i treść zadania daje wyłącznie prompt runnera.
 
 ## 9. Rozpoznanie błędu limitu
 

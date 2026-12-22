@@ -75,6 +75,8 @@ def test_create_task_requires_goal_and_criteria(store: TaskStore, args: dict[str
     [
         {"title": "", "goal": "g", "criteria": "c"},
         {"title": "A", "goal": "g", "criteria": "c", "priority": "pilne"},
+        {"title": "A", "goal": "Zrób X\n\n## Kontekst\nfoo", "criteria": "c"},
+        {"title": "A", "goal": "g", "criteria": "## Kryteria ukończenia\n- [ ] ok"},
     ],
 )
 def test_create_task_invalid_values(store: TaskStore, args: dict[str, Any]) -> None:

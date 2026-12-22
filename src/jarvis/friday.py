@@ -63,6 +63,10 @@ FORBIDDEN_TOOLS = (
     "Bash(git tag:*)",
     "Bash(git clean:*)",
     "Bash(git filter-branch:*)",
+    "Bash(uv run git:*)",
+    "Bash(uv add:*)",
+    "Bash(uv remove:*)",
+    "Bash(uv pip:*)",
 )
 
 OUTCOME_TIMEOUT = "timeout"
@@ -110,7 +114,10 @@ def load_friday_prompt(private_dir: Path) -> str:
 def build_friday_options(
     workdir: Path, prompt: str, resume: str | None = None
 ) -> ClaudeAgentOptions:
-    """Opcje sesji: katalog roboczy, ustawienia projektu, narzędzia plikowe i bezpieczny Bash.
+    """Opcje sesji: katalog roboczy, narzędzia plikowe i bezpieczny Bash.
+
+    Bez ustawień z dysku (`setting_sources=[]`): uprawnienia z `.claude/settings*.json` repo nie
+    poszerzają `ALLOWED_TOOLS`, a `CLAUDE.md` nie miesza przebiegu `/nastepne` z runnerem.
 
     `resume` wznawia wcześniejszą sesję Fridaya (poprawki po recenzji).
     """
@@ -122,7 +129,7 @@ def build_friday_options(
     return ClaudeAgentOptions(
         cwd=str(workdir),
         system_prompt=system_prompt,
-        setting_sources=["project"],
+        setting_sources=[],
         tools=list(FRIDAY_TOOLS),
         allowed_tools=list(ALLOWED_TOOLS),
         disallowed_tools=list(FORBIDDEN_TOOLS),

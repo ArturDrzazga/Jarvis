@@ -89,6 +89,24 @@ def test_create_rejects_bad_priority(store: TaskStore) -> None:
         store.create("Zadanie", priority="urgent")
 
 
+@pytest.mark.parametrize("field", ["goal", "criteria", "notes"])
+@pytest.mark.parametrize(
+    "text", ["## Kontekst\nfoo", "Zrób X\n\n## Log wykonania\n- wpis", "## Cel"]
+)
+def test_create_rejects_section_heading_in_content(
+    store: TaskStore, tmp_path: Path, field: str, text: str
+) -> None:
+    with pytest.raises(ValueError, match="## "):
+        store.create("Zadanie", **{field: text})
+    assert store.list() == []
+
+
+def test_create_accepts_subheadings_and_inline_hashes(store: TaskStore) -> None:
+    task = store.create("Zadanie", goal="### Kontekst\nfoo ## bar\n##bez spacji", criteria="c")
+    assert store.get(task.id) == task
+    assert store.list() == [task]
+
+
 def test_get_returns_task_from_active_and_archive(store: TaskStore) -> None:
     task = store.create("Zadanie")
     assert store.get(task.id) == task

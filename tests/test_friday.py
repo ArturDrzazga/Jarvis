@@ -126,7 +126,7 @@ def test_success_sends_task_content_and_options(store, usage, tmp_path, task_id)
     assert "- testy przechodzą" in prompt
     assert "Bez zależności." in prompt
     assert options.cwd == str(tmp_path / "repo")
-    assert options.setting_sources == ["project"]
+    assert options.setting_sources == []
 
 
 def test_success_records_usage(store, usage, tmp_path, task_id) -> None:
@@ -237,6 +237,17 @@ def test_options_forbid_push_and_history_rewrite(tmp_path: Path) -> None:
     assert options.permission_mode == "dontAsk"
     assert options.strict_mcp_config is True
     assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "prompt"}
+
+
+def test_options_ignore_project_settings_and_block_git_through_uv(tmp_path: Path) -> None:
+    options = build_friday_options(tmp_path, "prompt")
+    assert options.setting_sources == []
+    for rule in ("Bash(uv run git:*)", "Bash(uv add:*)", "Bash(uv pip:*)"):
+        assert rule in options.disallowed_tools
+    assert not any(
+        tool.startswith(("Bash(uv:", "Bash(uv run:", "Bash(git add"))
+        for tool in options.allowed_tools
+    )
 
 
 def test_default_prompt_has_rules(tmp_path: Path) -> None:

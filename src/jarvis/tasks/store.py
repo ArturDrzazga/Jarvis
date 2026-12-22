@@ -23,6 +23,7 @@ TASKS_DIR = "20 Zadania"
 ACTIVE_DIR = "Aktywne"
 ARCHIVE_DIR = "Archiwum"
 CREATED_LOG_ENTRY = "utworzono zadanie"
+SECTION_PREFIX = "## "
 
 
 class TaskNotFoundError(LookupError):
@@ -62,6 +63,8 @@ class TaskStore:
             raise ValueError("Tytuł zadania musi być niepustym tekstem w jednej linii.")
         if priority not in PRIORITIES:
             raise ValueError(f"Niedozwolony priorytet {priority!r}.")
+        for text in (goal, criteria, notes):
+            _check_section_text(text)
         now = self._clock()
         task = Task(
             id=self._next_id(),
@@ -200,6 +203,15 @@ def _write(path: Path, task: Task) -> None:
     temp = path.with_name(f".{path.name}.tmp")
     temp.write_text(serialize_task(task), encoding="utf-8", newline="\n")
     os.replace(temp, path)
+
+
+def _check_section_text(text: str) -> None:
+    """Odrzuć treść, której parser nie odczyta: linia `## ` zaczęłaby nową sekcję."""
+    if any(line.startswith(SECTION_PREFIX) for line in text.split("\n")):
+        raise ValueError(
+            "Treść zadania nie może zawierać linii zaczynających się od '## ' "
+            "(to nagłówki sekcji notatki); użyj '### ' albo zwykłego tekstu."
+        )
 
 
 def _log_line(moment: datetime, text: str) -> str:
