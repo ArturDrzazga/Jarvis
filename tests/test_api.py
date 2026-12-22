@@ -1,0 +1,262 @@
+"""Testy usługi FastAPI z atrapą silnika rozmowy."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jarvis import api
+from jarvis.api import TOKEN_HEADER, build_app, create_app
+from jarvis.config import Settings, load_settings
+from jarvis.engine import Reply
+from jarvis.tasks import TaskStore
+from jarvis.usage import UsageLog
+
+TOKEN = "sekretny-token"
+AUTH = {TOKEN_HEADER: TOKEN}
+NOW = datetime(2026, 12, 22, 10, 30)
+
+
+class FakeEngine:
+    """Atrapa silnika: zapamiętuje wywołania i zwraca ustaloną odpowiedź."""
+
+    def __init__(self, reply: Reply | None = None) -> None:
+        self.calls: list[tuple[str, str | None]] = []
+        self.reply = reply or Reply(session_id="sesja-1", text="Dzień dobry.")
+
+    async def chat(self, message: str, session_id: str | None = None) -> Reply:
+        self.calls.append((message, session_id))
+        return self.reply
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> TaskStore:
+    return TaskStore(tmp_path / "vault", clock=lambda: NOW)
+
+
+@pytest.fixture
+def usage(tmp_path: Path) -> UsageLog:
+    return UsageLog(tmp_path / "logs")
+
+
+@pytest.fixture
+def engine() -> FakeEngine:
+    return FakeEngine()
+
+
+@pytest.fixture
+def client(engine: FakeEngine, store: TaskStore, usage: UsageLog) -> TestClient:
+    return TestClient(create_app(engine, store, usage, TOKEN))
+
+
+def _create(store: TaskStore, title: str = "Napisać testy") -> str:
+    return store.create(title, goal="Cel zadania.", criteria="- testy przechodzą").id
+
+
+# --- autoryzacja ---
+
+
+def test_health_without_token(client: TestClient) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+PROTECTED = [
+    ("post", "/chat"),
+    ("get", "/tasks"),
+    ("get", "/tasks/T-0001"),
+    ("get", "/usage"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), PROTECTED)
+def test_missing_token_is_401(client: TestClient, method: str, path: str) -> None:
+    response = client.request(method, path, json={"message": "cześć"})
+    assert response.status_code == 401
+    assert TOKEN_HEADER in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("method", "path"), PROTECTED)
+def test_wrong_token_is_401(client: TestClient, method: str, path: str) -> None:
+    response = client.request(
+        method, path, json={"message": "cześć"}, headers={TOKEN_HEADER: "zly-token"}
+    )
+    assert response.status_code == 401
+
+
+def test_missing_token_does_not_call_engine(client: TestClient, engine: FakeEngine) -> None:
+    client.post("/chat", json={"message": "cześć"})
+    assert engine.calls == []
+
+
+def test_empty_token_rejected_at_build(store: TaskStore, usage: UsageLog) -> None:
+    with pytest.raises(ValueError):
+        create_app(FakeEngine(), store, usage, "")
+
+
+# --- /chat ---
+
+
+def test_chat_new_conversation(client: TestClient, engine: FakeEngine) -> None:
+    response = client.post("/chat", json={"message": "Cześć"}, headers=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {"session_id": "sesja-1", "text": "Dzień dobry.", "outcome": "ok"}
+    assert engine.calls == [("Cześć", None)]
+
+
+def test_chat_continues_session(client: TestClient, engine: FakeEngine) -> None:
+    client.post("/chat", json={"message": "Dalej", "session_id": "sesja-1"}, headers=AUTH)
+    assert engine.calls == [("Dalej", "sesja-1")]
+
+
+def test_chat_passes_error_outcome(store: TaskStore, usage: UsageLog) -> None:
+    reply = Reply(session_id=None, text="Wyczerpałem limit.", outcome="rate_limit")
+    client = TestClient(create_app(FakeEngine(reply), store, usage, TOKEN))
+    body = client.post("/chat", json={"message": "x"}, headers=AUTH).json()
+    assert body == {"session_id": None, "text": "Wyczerpałem limit.", "outcome": "rate_limit"}
+
+
+@pytest.mark.parametrize("payload", [{}, {"message": ""}, {"message": 5}])
+def test_chat_invalid_body_is_422(
+    client: TestClient, engine: FakeEngine, payload: dict[str, object]
+) -> None:
+    assert client.post("/chat", json=payload, headers=AUTH).status_code == 422
+    assert engine.calls == []
+
+
+# --- /tasks ---
+
+
+def test_tasks_empty(client: TestClient) -> None:
+    response = client.get("/tasks", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_tasks_list(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    assert client.get("/tasks", headers=AUTH).json() == [
+        {
+            "id": task_id,
+            "title": "Napisać testy",
+            "status": "todo",
+            "agent": "friday",
+            "priority": "normal",
+            "created": "2026-12-22",
+            "updated": "2026-12-22",
+        }
+    ]
+
+
+def test_tasks_filter_by_status(client: TestClient, store: TaskStore) -> None:
+    first = _create(store, "Pierwsze")
+    second = _create(store, "Drugie")
+    store.update_status(second, "blocked")
+    todo = client.get("/tasks", params={"status": "todo"}, headers=AUTH).json()
+    blocked = client.get("/tasks", params={"status": "blocked"}, headers=AUTH).json()
+    assert [task["id"] for task in todo] == [first]
+    assert [task["id"] for task in blocked] == [second]
+
+
+def test_tasks_unknown_status_is_400(client: TestClient) -> None:
+    response = client.get("/tasks", params={"status": "zrobione"}, headers=AUTH)
+    assert response.status_code == 400
+    assert "Nieznany status" in response.json()["detail"]
+
+
+def test_task_detail(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    body = client.get(f"/tasks/{task_id}", headers=AUTH).json()
+    assert body["id"] == task_id
+    assert body["goal"] == "Cel zadania."
+    assert body["criteria"] == "- testy przechodzą"
+    assert body["notes"] == ""
+    assert "utworzono zadanie" in body["log"]
+
+
+@pytest.mark.parametrize("task_id", ["T-0099", "nieznane"])
+def test_task_detail_not_found_is_404(client: TestClient, task_id: str) -> None:
+    response = client.get(f"/tasks/{task_id}", headers=AUTH)
+    assert response.status_code == 404
+    assert task_id in response.json()["detail"]
+
+
+def test_broken_task_note_is_500(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    (store.active_dir / f"{task_id}.md").write_text("bez frontmattera\n", encoding="utf-8")
+    response = client.get(f"/tasks/{task_id}", headers=AUTH)
+    assert response.status_code == 500
+    assert "Uszkodzona notatka" in response.json()["detail"]
+
+
+# --- /usage ---
+
+
+def test_usage_empty(client: TestClient) -> None:
+    assert client.get("/usage", headers=AUTH).json() == {
+        "calls": 0,
+        "by_outcome": {},
+        "entries": [],
+    }
+
+
+def test_usage_entries_and_summary(client: TestClient, usage: UsageLog) -> None:
+    usage.record("jarvis", 100, "ok", session_id="s1")
+    usage.record("jarvis", 50, "ok", session_id="s1")
+    usage.record("jarvis", 10, "rate_limit")
+    body = client.get("/usage", headers=AUTH).json()
+    assert body["calls"] == 3
+    assert body["by_outcome"] == {"ok": 2, "rate_limit": 1}
+    assert [entry["duration_ms"] for entry in body["entries"]] == [100, 50, 10]
+
+
+# --- start usługi ---
+
+
+def _settings(tmp_path: Path, token: str | None) -> Settings:
+    environ = {"JARVIS_VAULT_DIR": str(tmp_path / "vault"), "JARVIS_LOG_DIR": str(tmp_path)}
+    if token is not None:
+        environ["JARVIS_LOCAL_TOKEN"] = token
+    return load_settings(environ, env_file=None)
+
+
+def test_build_app_requires_local_token(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as info:
+        build_app(_settings(tmp_path, None))
+    assert "JARVIS_LOCAL_TOKEN" in str(info.value.code)
+
+
+def test_build_app_with_token(tmp_path: Path) -> None:
+    client = TestClient(build_app(_settings(tmp_path, TOKEN)))
+    assert client.get("/health").status_code == 200
+    assert client.get("/tasks", headers=AUTH).json() == []
+    assert client.get("/tasks").status_code == 401
+
+
+def test_serve_checks_api_key_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse() -> None:
+        raise SystemExit("klucz API")
+
+    def must_not_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("uvicorn nie powinien wystartować")
+
+    monkeypatch.setattr(api, "ensure_subscription_only", refuse)
+    monkeypatch.setattr(api.uvicorn, "run", must_not_run)
+    with pytest.raises(SystemExit, match="klucz API"):
+        api.serve()
+
+
+def test_serve_runs_uvicorn_on_configured_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
+    monkeypatch.setattr(api, "load_settings", lambda: _settings(tmp_path, TOKEN))
+    monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    monkeypatch.setattr(api.uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
+    api.serve()
+    assert calls == [{"host": "127.0.0.1", "port": 8765}]

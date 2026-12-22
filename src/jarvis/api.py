@@ -1,0 +1,171 @@
+"""Usługa HTTP Jarvisa (FastAPI): rozmowa, zadania i licznik wywołań, tylko na 127.0.0.1."""
+
+from __future__ import annotations
+
+import secrets
+from collections import Counter
+from typing import Annotated, Any, Protocol
+
+import uvicorn
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from jarvis.config import ConfigError, Settings, load_settings
+from jarvis.engine import ConversationEngine, Reply
+from jarvis.guard import ensure_subscription_only
+from jarvis.log import setup_logging
+from jarvis.tasks import STATUSES, Task, TaskFormatError, TaskNotFoundError, TaskStore
+from jarvis.usage import UsageLog
+
+TOKEN_HEADER = "X-Jarvis-Token"
+UNAUTHORIZED_TEXT = f"Brak lub błędny token w nagłówku {TOKEN_HEADER}."
+MISSING_TOKEN_TEXT = (
+    "Brak JARVIS_LOCAL_TOKEN. Ustaw w pliku .env długi losowy ciąg, zanim uruchomisz usługę."
+)
+
+
+class ChatEngine(Protocol):
+    """To, czego usługa potrzebuje od silnika rozmowy (w testach atrapa)."""
+
+    async def chat(self, message: str, session_id: str | None = None) -> Reply:
+        """Odpowiedz na wiadomość w nowej albo kontynuowanej rozmowie."""
+        ...
+
+
+class ChatRequest(BaseModel):
+    """Wiadomość użytkownika; `session_id` kontynuuje rozmowę."""
+
+    message: str = Field(min_length=1)
+    session_id: str | None = None
+
+
+class ChatResponse(BaseModel):
+    """Odpowiedź Jarvisa z identyfikatorem sesji i wynikiem wywołania."""
+
+    session_id: str | None
+    text: str
+    outcome: str
+
+
+def create_app(engine: ChatEngine, store: TaskStore, usage: UsageLog, token: str) -> FastAPI:
+    """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
+    if not token:
+        raise ValueError("Token usługi nie może być pusty.")
+    app = FastAPI(title="Jarvis")
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        """Sprawdzenie, czy usługa działa (bez tokenu)."""
+        return {"status": "ok"}
+
+    app.include_router(_protected_router(engine, store, usage, token))
+    return app
+
+
+def _protected_router(
+    engine: ChatEngine, store: TaskStore, usage: UsageLog, token: str
+) -> APIRouter:
+    """Endpointy wymagające tokenu."""
+
+    def check_token(
+        x_jarvis_token: Annotated[str | None, Header(alias=TOKEN_HEADER)] = None,
+    ) -> None:
+        if x_jarvis_token is None or not secrets.compare_digest(
+            x_jarvis_token.encode(), token.encode()
+        ):
+            raise HTTPException(status_code=401, detail=UNAUTHORIZED_TEXT)
+
+    router = APIRouter(dependencies=[Depends(check_token)])
+
+    @router.post("/chat")
+    async def chat(request: ChatRequest) -> ChatResponse:
+        """Jedna tura rozmowy z Jarvisem."""
+        reply = await engine.chat(request.message, request.session_id)
+        return ChatResponse(session_id=reply.session_id, text=reply.text, outcome=reply.outcome)
+
+    @router.get("/tasks")
+    def list_tasks(status: Annotated[str | None, Query()] = None) -> list[dict[str, Any]]:
+        """Lista zadań (bez treści sekcji), opcjonalnie o danym statusie."""
+        if status is not None and status not in STATUSES:
+            allowed = ", ".join(STATUSES)
+            raise HTTPException(400, f"Nieznany status {status!r}. Dozwolone: {allowed}.")
+        return [task_summary(task) for task in _store_call(store.list, status)]
+
+    @router.get("/tasks/{task_id}")
+    def show_task(task_id: str) -> dict[str, Any]:
+        """Pełne zadanie z treścią sekcji."""
+        try:
+            task = _store_call(store.get, task_id)
+        except TaskNotFoundError:
+            raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
+        return task_detail(task)
+
+    @router.get("/usage")
+    def get_usage() -> dict[str, Any]:
+        """Wpisy licznika wywołań modelu i podsumowanie według wyniku."""
+        return usage_summary(usage.read())
+
+    return router
+
+
+def _store_call(method: Any, arg: str | None) -> Any:
+    """Wywołaj metodę `TaskStore`; uszkodzona notatka → 500 z komunikatem po polsku."""
+    try:
+        return method(arg)
+    except TaskFormatError as exc:
+        raise HTTPException(500, f"Uszkodzona notatka zadania: {exc}") from None
+
+
+def task_summary(task: Task) -> dict[str, Any]:
+    """Pola frontmattera zadania (daty jako `YYYY-MM-DD`)."""
+    return {
+        "id": task.id,
+        "title": task.title,
+        "status": task.status,
+        "agent": task.agent,
+        "priority": task.priority,
+        "created": task.created.isoformat(),
+        "updated": task.updated.isoformat(),
+    }
+
+
+def task_detail(task: Task) -> dict[str, Any]:
+    """Pola frontmattera i treść sekcji zadania."""
+    return {
+        **task_summary(task),
+        "goal": task.goal,
+        "criteria": task.criteria,
+        "notes": task.notes,
+        "log": task.log,
+    }
+
+
+def usage_summary(entries: list[dict[str, object]]) -> dict[str, Any]:
+    """Liczba wywołań, liczba według `outcome` i same wpisy."""
+    by_outcome = Counter(str(entry.get("outcome")) for entry in entries)
+    return {"calls": len(entries), "by_outcome": dict(by_outcome), "entries": entries}
+
+
+def build_app(settings: Settings) -> FastAPI:
+    """Aplikacja z prawdziwym silnikiem, vaultem i licznikiem z `settings`.
+
+    Brak `JARVIS_LOCAL_TOKEN` kończy program komunikatem po polsku.
+    """
+    if not settings.local_token:
+        raise SystemExit(MISSING_TOKEN_TEXT)
+    store = TaskStore(settings.vault_dir)
+    usage = UsageLog(settings.log_dir)
+    engine = ConversationEngine(store, settings.private_dir, usage)
+    return create_app(engine, store, usage, settings.local_token)
+
+
+def serve() -> None:
+    """Start usługi (`jarvis serve`): strażnik subskrypcji, konfiguracja, logi, uvicorn."""
+    ensure_subscription_only()
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    app = build_app(settings)
+    setup_logging(settings.log_dir, settings.log_level)
+    uvicorn.run(app, host=settings.host, port=settings.port)
