@@ -132,7 +132,10 @@ Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie prob
 ```bash
 uv run pytest
 uv run ruff check .
+uv run pytest --cov
 ```
+
+Ostatnia komenda mierzy pokrycie kodu (gałęzie też) i kończy się błędem, gdy spadnie poniżej 80%.
 
 Testy z markerem `live` (wywołują model) i `slow` (ciężkie modele lokalne) są domyślnie
 pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.

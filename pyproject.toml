@@ -24,6 +24,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
     "types-pyyaml>=6.0.12.20261216",
 ]
@@ -43,3 +44,11 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.coverage.run]
+source = ["jarvis"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80
