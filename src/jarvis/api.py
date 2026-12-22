@@ -1,9 +1,10 @@
-"""Usługa HTTP Jarvisa (FastAPI): rozmowa, zadania i licznik wywołań, tylko na 127.0.0.1."""
+"""Usługa HTTP Jarvisa (FastAPI): rozmowa, zadania, runner Fridaya i licznik, tylko 127.0.0.1."""
 
 from __future__ import annotations
 
 import secrets
 from collections import Counter
+from dataclasses import asdict
 from typing import Annotated, Any, Protocol
 
 import uvicorn
@@ -12,9 +13,17 @@ from pydantic import BaseModel, Field
 
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.engine import ConversationEngine, Reply
+from jarvis.friday import FridayRunner, RunResult
 from jarvis.guard import ensure_subscription_only
 from jarvis.log import setup_logging
-from jarvis.tasks import STATUSES, Task, TaskFormatError, TaskNotFoundError, TaskStore
+from jarvis.tasks import (
+    STATUSES,
+    Task,
+    TaskClaimError,
+    TaskFormatError,
+    TaskNotFoundError,
+    TaskStore,
+)
 from jarvis.usage import UsageLog
 
 TOKEN_HEADER = "X-Jarvis-Token"
@@ -29,6 +38,14 @@ class ChatEngine(Protocol):
 
     async def chat(self, message: str, session_id: str | None = None) -> Reply:
         """Odpowiedz na wiadomość w nowej albo kontynuowanej rozmowie."""
+        ...
+
+
+class TaskRunner(Protocol):
+    """To, czego usługa potrzebuje od runnera Fridaya (w testach atrapa)."""
+
+    async def run(self, task_id: str) -> RunResult:
+        """Wykonaj zadanie i zwróć wynik."""
         ...
 
 
@@ -47,7 +64,9 @@ class ChatResponse(BaseModel):
     outcome: str
 
 
-def create_app(engine: ChatEngine, store: TaskStore, usage: UsageLog, token: str) -> FastAPI:
+def create_app(
+    engine: ChatEngine, runner: TaskRunner, store: TaskStore, usage: UsageLog, token: str
+) -> FastAPI:
     """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
     if not token:
         raise ValueError("Token usługi nie może być pusty.")
@@ -58,12 +77,12 @@ def create_app(engine: ChatEngine, store: TaskStore, usage: UsageLog, token: str
         """Sprawdzenie, czy usługa działa (bez tokenu)."""
         return {"status": "ok"}
 
-    app.include_router(_protected_router(engine, store, usage, token))
+    app.include_router(_protected_router(engine, runner, store, usage, token))
     return app
 
 
 def _protected_router(
-    engine: ChatEngine, store: TaskStore, usage: UsageLog, token: str
+    engine: ChatEngine, runner: TaskRunner, store: TaskStore, usage: UsageLog, token: str
 ) -> APIRouter:
     """Endpointy wymagające tokenu."""
 
@@ -99,6 +118,19 @@ def _protected_router(
         except TaskNotFoundError:
             raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
         return task_detail(task)
+
+    @router.post("/tasks/{task_id}/run")
+    async def run_task(task_id: str) -> dict[str, Any]:
+        """Uruchom Fridaya dla zadania `todo` i poczekaj na wynik (wywołuje tylko użytkownik)."""
+        try:
+            result = await runner.run(task_id)
+        except TaskNotFoundError:
+            raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
+        except TaskClaimError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except TaskFormatError as exc:
+            raise HTTPException(500, f"Uszkodzona notatka zadania: {exc}") from None
+        return asdict(result)
 
     @router.get("/usage")
     def get_usage() -> dict[str, Any]:
@@ -156,7 +188,8 @@ def build_app(settings: Settings) -> FastAPI:
     store = TaskStore(settings.vault_dir)
     usage = UsageLog(settings.log_dir)
     engine = ConversationEngine(store, settings.private_dir, usage)
-    return create_app(engine, store, usage, settings.local_token)
+    runner = FridayRunner(store, usage, settings.friday_workdir, settings.private_dir)
+    return create_app(engine, runner, store, usage, settings.local_token)
 
 
 def serve() -> None:

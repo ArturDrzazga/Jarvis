@@ -113,6 +113,17 @@ def task_show(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-000
 
 
 @app.command()
+def run(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-0001.")]) -> None:
+    """Przekaż zadanie `todo` Fridayowi i poczekaj na wynik."""
+    typer.echo(f"Friday pracuje nad {task_id}. To może potrwać.", err=True)
+    result = _call(lambda client: client.run_task(task_id))
+    typer.echo(f"{result['task_id']}: status {result['status']} ({result['outcome']})")
+    typer.echo(result["text"])
+    if result["outcome"] != "ok":
+        raise typer.Exit(1)
+
+
+@app.command()
 def usage() -> None:
     """Licznik wywołań modelu."""
     data = _call(lambda client: client.usage())

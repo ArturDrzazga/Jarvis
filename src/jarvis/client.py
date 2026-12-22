@@ -11,6 +11,7 @@ SERVICE_DOWN_TEXT = "Jarvis nie działa, uruchom `jarvis serve`."
 TIMEOUT_TEXT = "Jarvis nie odpowiedział na czas. Spróbuj ponownie."
 DEFAULT_TIMEOUT = 10.0
 CHAT_TIMEOUT = 600.0  # tura rozmowy z modelem może trwać kilka minut
+RUN_TIMEOUT = 3900.0  # sesja Fridaya: limit runnera (3600 s) z zapasem
 
 
 class ClientError(Exception):
@@ -45,6 +46,10 @@ class JarvisClient:
     def show_task(self, task_id: str) -> dict[str, Any]:
         """Pełne zadanie z treścią sekcji."""
         return self._request("GET", f"/tasks/{task_id}")
+
+    def run_task(self, task_id: str) -> dict[str, Any]:
+        """Uruchom Fridaya: `{task_id, status, outcome, text, session_id}`."""
+        return self._request("POST", f"/tasks/{task_id}/run", timeout=RUN_TIMEOUT)
 
     def usage(self) -> dict[str, Any]:
         """Licznik wywołań modelu: `{calls, by_outcome, entries}`."""

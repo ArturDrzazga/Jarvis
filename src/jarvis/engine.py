@@ -64,7 +64,7 @@ class Reply:
     outcome: str = OUTCOME_OK
 
 
-class _Turn:
+class Turn:
     """Sygnały z jednej tury SDK potrzebne do rozpoznania limitu i błędów."""
 
     def __init__(self, session_id: str | None) -> None:
@@ -174,7 +174,7 @@ class ConversationEngine:
 
         Wywołanie zapisuje wpis w liczniku także wtedy, gdy kończy się wyjątkiem.
         """
-        turn = _Turn(session_id)
+        turn = Turn(session_id)
         outcome = OUTCOME_FAILURE
         started = time.perf_counter()
         try:
@@ -186,7 +186,7 @@ class ConversationEngine:
             self.usage.record(COMPONENT, duration_ms, outcome, session_id=turn.session_id)
         return reply
 
-    async def _run(self, turn: _Turn, message: str, session_id: str | None) -> None:
+    async def _run(self, turn: Turn, message: str, session_id: str | None) -> None:
         """Przekaż wiadomości SDK do `turn`; błąd SDK lub sieci oznacza turę jako nieudaną."""
         try:
             async for item in self._query(prompt=message, options=self.options(session_id)):

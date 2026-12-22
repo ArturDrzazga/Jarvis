@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
 from fastapi.testclient import TestClient
 
 from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import Settings, load_settings
 from jarvis.engine import Reply
+from jarvis.friday import FridayRunner
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -32,6 +35,19 @@ class FakeEngine:
         return self.reply
 
 
+async def friday_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[object]:
+    """Atrapa SDK dla Fridaya: od razu udany wynik."""
+    yield ResultMessage(
+        subtype="success",
+        duration_ms=1,
+        duration_api_ms=1,
+        is_error=False,
+        num_turns=1,
+        session_id="friday-1",
+        result="Zrobione.",
+    )
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> TaskStore:
     return TaskStore(tmp_path / "vault", clock=lambda: NOW)
@@ -48,8 +64,15 @@ def engine() -> FakeEngine:
 
 
 @pytest.fixture
-def client(engine: FakeEngine, store: TaskStore, usage: UsageLog) -> TestClient:
-    return TestClient(create_app(engine, store, usage, TOKEN))
+def runner(store: TaskStore, usage: UsageLog, tmp_path: Path) -> FridayRunner:
+    return FridayRunner(store, usage, tmp_path, tmp_path / "private", query_fn=friday_query)
+
+
+@pytest.fixture
+def client(
+    engine: FakeEngine, runner: FridayRunner, store: TaskStore, usage: UsageLog
+) -> TestClient:
+    return TestClient(create_app(engine, runner, store, usage, TOKEN))
 
 
 def _create(store: TaskStore, title: str = "Napisać testy") -> str:
@@ -70,6 +93,7 @@ PROTECTED = [
     ("get", "/tasks"),
     ("get", "/tasks/T-0001"),
     ("get", "/usage"),
+    ("post", "/tasks/T-0001/run"),
 ]
 
 
@@ -93,9 +117,11 @@ def test_missing_token_does_not_call_engine(client: TestClient, engine: FakeEngi
     assert engine.calls == []
 
 
-def test_empty_token_rejected_at_build(store: TaskStore, usage: UsageLog) -> None:
+def test_empty_token_rejected_at_build(
+    runner: FridayRunner, store: TaskStore, usage: UsageLog
+) -> None:
     with pytest.raises(ValueError):
-        create_app(FakeEngine(), store, usage, "")
+        create_app(FakeEngine(), runner, store, usage, "")
 
 
 # --- /chat ---
@@ -113,9 +139,9 @@ def test_chat_continues_session(client: TestClient, engine: FakeEngine) -> None:
     assert engine.calls == [("Dalej", "sesja-1")]
 
 
-def test_chat_passes_error_outcome(store: TaskStore, usage: UsageLog) -> None:
+def test_chat_passes_error_outcome(runner: FridayRunner, store: TaskStore, usage: UsageLog) -> None:
     reply = Reply(session_id=None, text="Wyczerpałem limit.", outcome="rate_limit")
-    client = TestClient(create_app(FakeEngine(reply), store, usage, TOKEN))
+    client = TestClient(create_app(FakeEngine(reply), runner, store, usage, TOKEN))
     body = client.post("/chat", json={"message": "x"}, headers=AUTH).json()
     assert body == {"session_id": None, "text": "Wyczerpałem limit.", "outcome": "rate_limit"}
 
@@ -189,6 +215,45 @@ def test_broken_task_note_is_500(client: TestClient, store: TaskStore) -> None:
     task_id = _create(store)
     (store.active_dir / f"{task_id}.md").write_text("bez frontmattera\n", encoding="utf-8")
     response = client.get(f"/tasks/{task_id}", headers=AUTH)
+    assert response.status_code == 500
+    assert "Uszkodzona notatka" in response.json()["detail"]
+
+
+# --- /tasks/{id}/run ---
+
+
+def test_run_task(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    response = client.post(f"/tasks/{task_id}/run", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {
+        "task_id": task_id,
+        "status": "review",
+        "outcome": "ok",
+        "text": "Zrobione.",
+        "session_id": "friday-1",
+    }
+    assert store.get(task_id).status == "review"
+
+
+def test_run_task_not_found_is_404(client: TestClient) -> None:
+    response = client.post("/tasks/T-0042/run", headers=AUTH)
+    assert response.status_code == 404
+    assert "T-0042" in response.json()["detail"]
+
+
+def test_run_task_not_todo_is_409(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    store.claim(task_id)
+    response = client.post(f"/tasks/{task_id}/run", headers=AUTH)
+    assert response.status_code == 409
+    assert "in_progress" in response.json()["detail"]
+
+
+def test_run_task_broken_note_is_500(client: TestClient, store: TaskStore) -> None:
+    store.active_dir.mkdir(parents=True)
+    (store.active_dir / "T-0001.md").write_text("bez frontmattera", encoding="utf-8")
+    response = client.post("/tasks/T-0001/run", headers=AUTH)
     assert response.status_code == 500
     assert "Uszkodzona notatka" in response.json()["detail"]
 

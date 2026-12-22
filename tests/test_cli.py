@@ -174,6 +174,49 @@ def test_task_show_not_found(runner, use_handler) -> None:
     assert "Nie ma zadania T-0042." in result.stderr
 
 
+# --- run ---
+
+
+def test_run_task(runner, use_handler, requests) -> None:
+    body = {
+        "task_id": "T-0001",
+        "status": "review",
+        "outcome": "ok",
+        "text": "Dodałem testy.",
+        "session_id": "friday-1",
+    }
+    use_handler(lambda r: httpx.Response(200, json=body))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == 0, result.output
+    assert "T-0001: status review (ok)" in result.stdout
+    assert "Dodałem testy." in result.stdout
+    assert requests[0].method == "POST"
+    assert requests[0].url.path == "/tasks/T-0001/run"
+    assert requests[0].headers[TOKEN_HEADER] == TOKEN
+
+
+def test_run_task_failure_exit_code(runner, use_handler) -> None:
+    body = {
+        "task_id": "T-0001",
+        "status": "blocked",
+        "outcome": "timeout",
+        "text": "Friday nie skończył w ciągu 3600 s.",
+        "session_id": None,
+    }
+    use_handler(lambda r: httpx.Response(200, json=body))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == 1
+    assert "status blocked (timeout)" in result.stdout
+
+
+def test_run_task_conflict_shows_detail(runner, use_handler) -> None:
+    detail = "Zadania T-0001 nie można zająć: status 'review', wymagany 'todo'."
+    use_handler(lambda r: httpx.Response(409, json={"detail": detail}))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == 1
+    assert detail in result.stderr
+
+
 # --- licznik ---
 
 
@@ -199,7 +242,15 @@ def _raise(exc: Exception) -> Handler:
 
 
 @pytest.mark.parametrize(
-    "args", [["chat", "Hej"], ["chat"], ["task", "list"], ["task", "show", "T-0001"], ["usage"]]
+    "args",
+    [
+        ["chat", "Hej"],
+        ["chat"],
+        ["task", "list"],
+        ["task", "show", "T-0001"],
+        ["run", "T-0001"],
+        ["usage"],
+    ],
 )
 def test_service_down_message(runner, use_handler, args) -> None:
     use_handler(_raise(httpx.ConnectError("Connection refused")))
