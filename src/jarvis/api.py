@@ -16,6 +16,7 @@ from jarvis.engine import ConversationEngine, Reply
 from jarvis.friday import FridayRunner, RunResult
 from jarvis.guard import ensure_subscription_only
 from jarvis.log import setup_logging
+from jarvis.review import Reviewer
 from jarvis.tasks import (
     STATUSES,
     Task,
@@ -188,7 +189,10 @@ def build_app(settings: Settings) -> FastAPI:
     store = TaskStore(settings.vault_dir)
     usage = UsageLog(settings.log_dir)
     engine = ConversationEngine(store, settings.private_dir, usage)
-    runner = FridayRunner(store, usage, settings.friday_workdir, settings.private_dir)
+    reviewer = Reviewer(usage, settings.friday_workdir, settings.private_dir)
+    runner = FridayRunner(
+        store, usage, settings.friday_workdir, settings.private_dir, reviewer=reviewer
+    )
     return create_app(engine, runner, store, usage, settings.local_token)
 
 

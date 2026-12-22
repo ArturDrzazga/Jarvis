@@ -232,6 +232,7 @@ def test_run_task(client: TestClient, store: TaskStore) -> None:
         "outcome": "ok",
         "text": "Zrobione.",
         "session_id": "friday-1",
+        "rounds": 0,
     }
     assert store.get(task_id).status == "review"
 
