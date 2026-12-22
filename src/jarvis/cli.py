@@ -124,6 +124,28 @@ def run(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-0001.")])
 
 
 @app.command()
+def say(
+    text: Annotated[str, typer.Argument(help="Tekst do wypowiedzenia.")],
+    output: Annotated[
+        Path | None, typer.Option(help="Zapisz audio do pliku WAV zamiast odtwarzać.")
+    ] = None,
+) -> None:
+    """Wypowiedz tekst lokalnym głosem (Piper), bez usługi."""
+    from jarvis.voice import tts  # import tu: synteza ładuje ciężkie biblioteki
+
+    try:
+        audio = tts.Tts().synthesize(text)
+        if output is not None:
+            audio.save_wav(output)
+            typer.echo(f"Zapisano {output} ({audio.duration_s:.1f} s).")
+        else:
+            tts.play_sounddevice(audio)
+    except (tts.TtsError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
 def usage() -> None:
     """Licznik wywołań modelu."""
     data = _call(lambda client: client.usage())

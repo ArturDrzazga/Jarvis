@@ -1,0 +1,217 @@
+"""Testy modułu TTS: jednostkowe z atrapą Pipera i `slow` z prawdziwym głosem."""
+
+from __future__ import annotations
+
+import json
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pytest
+from typer.testing import CliRunner
+
+from jarvis.cli import app
+from jarvis.voice import tts
+from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, Tts, TtsError, play_sounddevice
+
+
+@dataclass
+class FakeChunk:
+    audio_int16_bytes: bytes
+    sample_rate: int = 22050
+    sample_width: int = 2
+    sample_channels: int = 1
+
+
+class FakeVoice:
+    def __init__(self, chunks: list[FakeChunk]) -> None:
+        self.chunks = chunks
+        self.texts: list[str] = []
+
+    def synthesize(self, text: str) -> list[FakeChunk]:
+        self.texts.append(text)
+        return self.chunks
+
+
+@pytest.fixture
+def model(tmp_path: Path) -> Path:
+    path = tmp_path / "voice.onnx"
+    path.write_bytes(b"model")
+    return path
+
+
+def make_tts(model: Path, voice: FakeVoice, loads: list[Path] | None = None) -> Tts:
+    def loader(path: Path) -> FakeVoice:
+        if loads is not None:
+            loads.append(path)
+        return voice
+
+    return Tts(model, loader=loader)
+
+
+# --- synteza ---
+
+
+def test_synthesize_joins_chunks(model: Path) -> None:
+    voice = FakeVoice([FakeChunk(b"\x01\x00\x02\x00"), FakeChunk(b"\x03\x00")])
+    audio = make_tts(model, voice).synthesize("Pierwsze. Drugie.")
+    assert audio == Audio(b"\x01\x00\x02\x00\x03\x00", 22050)
+    assert voice.texts == ["Pierwsze. Drugie."]
+
+
+def test_voice_loaded_once_lazily(model: Path) -> None:
+    loads: list[Path] = []
+    engine = make_tts(model, FakeVoice([FakeChunk(b"\x00\x00")]), loads)
+    assert loads == []
+    engine.synthesize("raz")
+    engine.synthesize("dwa")
+    assert loads == [model]
+
+
+@pytest.mark.parametrize("text", ["", "   \n"])
+def test_empty_text_rejected(model: Path, text: str) -> None:
+    loads: list[Path] = []
+    with pytest.raises(TtsError, match="Brak tekstu"):
+        make_tts(model, FakeVoice([]), loads).synthesize(text)
+    assert loads == []
+
+
+def test_missing_model_message(tmp_path: Path) -> None:
+    engine = Tts(tmp_path / "brak.onnx", loader=lambda path: FakeVoice([]))
+    with pytest.raises(TtsError, match="download_models.py"):
+        engine.synthesize("tekst")
+
+
+def test_no_chunks_is_error(model: Path) -> None:
+    with pytest.raises(TtsError, match="nie zwrócił audio"):
+        make_tts(model, FakeVoice([])).synthesize("tekst")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        FakeChunk(b"\x00\x00", sample_rate=16000),
+        FakeChunk(b"\x00", sample_width=1),
+        FakeChunk(b"\x00\x00\x00\x00", sample_channels=2),
+    ],
+)
+def test_inconsistent_format_is_error(model: Path, bad: FakeChunk) -> None:
+    voice = FakeVoice([FakeChunk(b"\x00\x00"), bad])
+    with pytest.raises(TtsError, match="format"):
+        make_tts(model, voice).synthesize("tekst")
+
+
+def test_default_model_is_polish_piper_voice() -> None:
+    assert DEFAULT_MODEL_PATH.parent.name == "piper"
+    assert DEFAULT_MODEL_PATH.name.startswith("pl_PL-")
+
+
+# --- Audio ---
+
+
+def test_duration_and_wav(tmp_path: Path) -> None:
+    audio = Audio(b"\x00\x00" * 22050, 22050)
+    assert audio.duration_s == 1.0
+    path = tmp_path / "out.wav"
+    audio.save_wav(path)
+    with wave.open(str(path), "rb") as wav_file:
+        assert wav_file.getframerate() == 22050
+        assert wav_file.getnchannels() == 1
+        assert wav_file.getsampwidth() == 2
+        assert wav_file.readframes(wav_file.getnframes()) == audio.pcm
+
+
+# --- odtwarzanie ---
+
+
+class FakeSoundDevice:
+    class PortAudioError(Exception):
+        pass
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.calls: list[tuple[str, object]] = []
+
+    def play(self, data: np.ndarray, samplerate: int) -> None:
+        if self.fail:
+            raise self.PortAudioError("Error querying device -1")
+        self.calls.append(("play", (data.dtype, data.tolist(), samplerate)))
+
+    def wait(self) -> None:
+        self.calls.append(("wait", None))
+
+
+def test_play_waits_for_end() -> None:
+    sd = FakeSoundDevice()
+    play_sounddevice(Audio(b"\x01\x00\xff\xff", 22050), sd=sd)
+    assert sd.calls == [("play", (np.dtype(np.int16), [1, -1], 22050)), ("wait", None)]
+
+
+def test_play_without_device_message() -> None:
+    with pytest.raises(TtsError, match="Nie można odtworzyć dźwięku"):
+        play_sounddevice(Audio(b"\x00\x00", 22050), sd=FakeSoundDevice(fail=True))
+
+
+# --- jarvis say ---
+
+
+class FakeTts:
+    texts: list[str] = []
+    error: TtsError | None = None
+
+    def synthesize(self, text: str) -> Audio:
+        if FakeTts.error is not None:
+            raise FakeTts.error
+        FakeTts.texts.append(text)
+        return Audio(b"\x00\x00" * 11025, 22050)
+
+
+@pytest.fixture
+def fake_say(monkeypatch: pytest.MonkeyPatch) -> list[Audio]:
+    FakeTts.texts = []
+    FakeTts.error = None
+    played: list[Audio] = []
+    monkeypatch.setattr(tts, "Tts", FakeTts)
+    monkeypatch.setattr(tts, "play_sounddevice", played.append)
+    return played
+
+
+def test_say_plays(fake_say: list[Audio]) -> None:
+    result = CliRunner().invoke(app, ["say", "Dzień dobry"])
+    assert result.exit_code == 0, result.output
+    assert FakeTts.texts == ["Dzień dobry"]
+    assert len(fake_say) == 1
+
+
+def test_say_saves_wav(fake_say: list[Audio], tmp_path: Path) -> None:
+    path = tmp_path / "out.wav"
+    result = CliRunner().invoke(app, ["say", "Dzień dobry", "--output", str(path)])
+    assert result.exit_code == 0, result.output
+    assert "0.5 s" in result.output
+    assert fake_say == []
+    with wave.open(str(path), "rb") as wav_file:
+        assert wav_file.getnframes() == 11025
+
+
+def test_say_error_message(fake_say: list[Audio]) -> None:
+    FakeTts.error = TtsError("Brak modelu głosu.")
+    result = CliRunner().invoke(app, ["say", "tekst"])
+    assert result.exit_code == 1
+    assert "Brak modelu głosu." in result.output
+    assert fake_say == []
+
+
+# --- prawdziwy Piper ---
+
+
+@pytest.mark.slow
+def test_real_piper_voice() -> None:
+    if not DEFAULT_MODEL_PATH.is_file():
+        pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
+    config = json.loads(Path(f"{DEFAULT_MODEL_PATH}.json").read_text(encoding="utf-8"))
+    audio = Tts().synthesize("Dzień dobry, tu Jarvis.")
+    assert audio.sample_rate == config["audio"]["sample_rate"] == 22050
+    assert audio.duration_s > 0.5
+    samples = np.frombuffer(audio.pcm, dtype=np.int16)
+    assert np.abs(samples).max() > 1000
