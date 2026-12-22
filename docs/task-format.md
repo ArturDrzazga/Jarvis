@@ -94,6 +94,12 @@ i usuwany zaraz po zapisie, więc z kilku równoczesnych prób zajęcia udaje si
 Zajęcie zadania o statusie innym niż `todo` (także ponowne zajęcie) albo zadania, którego plik
 blokady istnieje, to błąd.
 
+Wyjątek: zadanie wstrzymane przez limit wywołań. Runner Fridaya zapisuje wtedy w logu wpis
+`Friday: wstrzymano, powód: limit; sesja: <id sesji lub -> …` i ustawia `blocked`. Jeśli jest to
+ostatni wpis logu (pomijając zmiany statusu), ponowne `jarvis run` zajmuje zadanie przez
+`blocked → todo → in_progress` pod tą samą blokadą i wznawia zapisaną sesję Fridaya. Każdy
+późniejszy wpis (np. notatka Artura) anuluje automatyczne wznowienie.
+
 ## Sekcje
 
 Treść pod frontmatterem składa się z sekcji drugiego poziomu, w tej kolejności:

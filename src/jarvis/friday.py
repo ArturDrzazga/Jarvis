@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,15 @@ from pathlib import Path
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, query
 from claude_agent_sdk.types import SystemPromptPreset
 
-from jarvis.engine import OUTCOME_FAILURE, OUTCOME_MODEL_ERROR, OUTCOME_OK, QueryFn, Reply, Turn
+from jarvis.engine import (
+    OUTCOME_FAILURE,
+    OUTCOME_MODEL_ERROR,
+    OUTCOME_OK,
+    OUTCOME_RATE_LIMIT,
+    QueryFn,
+    Reply,
+    Turn,
+)
 from jarvis.review import CommitError, CommitFn, Reviewer, git_commit
 from jarvis.tasks import Task, TaskStore
 from jarvis.usage import UsageLog
@@ -63,6 +72,12 @@ TIMEOUT_TEXT = "Friday nie skończył w ciągu {seconds} s. Sesję przerwano."
 REJECTED_TEXT = "recenzent odrzucił zmiany {rounds} razy"
 NO_RESULT_TEXT = "Sesja Fridaya zakończyła się bez wyniku."
 UNEXPECTED_TEXT = "Nieoczekiwany błąd runnera: {error}"
+LIMIT_MARK = "Friday: wstrzymano, powód: limit"
+LIMIT_ENTRY = LIMIT_MARK + "; sesja: {session}; ponowne `jarvis run` wznowi pracę"
+NO_SESSION = "-"
+RESUME_ENTRY = "Friday: wznowienie po limicie (sesja: {session})"
+LOG_ENTRY = re.compile(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} — (.*)")
+LIMIT_SESSION = re.compile(re.escape(LIMIT_MARK) + r"; sesja: (\S+);")
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +150,33 @@ def fix_prompt(task: Task, review: str, round_no: int) -> str:
     )
 
 
+def resume_prompt(task: Task) -> str:
+    """Prośba o dokończenie zadania przerwanego przez limit."""
+    return (
+        "Limit wywołań przerwał pracę nad zadaniem. Kontynuuj od miejsca przerwania, "
+        f"nie commituj.\n\n{task_prompt(task)}"
+    )
+
+
+def limit_pause(task: Task) -> tuple[bool, str | None]:
+    """Czy zadanie wstrzymał limit, i id sesji Fridaya do wznowienia (`None`, gdy brak).
+
+    Rozstrzyga ostatni wpis logu inny niż zmiana statusu: musi to być znacznik limitu.
+    """
+    if task.status != "blocked":
+        return False, None
+    for line in reversed(task.log.splitlines()):
+        entry = LOG_ENTRY.fullmatch(line.strip())
+        if entry is None or entry.group(1).startswith("status: "):
+            continue
+        found = LIMIT_SESSION.match(entry.group(1))
+        if found is None:
+            return False, None
+        session = found.group(1)
+        return True, None if session == NO_SESSION else session
+    return False, None
+
+
 def one_line(text: str, limit: int = LOG_SUMMARY_LIMIT) -> str:
     """Tekst w jednej linii (wpis logu), skrócony do `limit` znaków."""
     flat = " ".join(text.split()) or "(brak treści)"
@@ -146,7 +188,8 @@ class FridayRunner:
 
     Bez `reviewer` praca kończy się statusem `review`. Z recenzentem: `APPROVED` → commit
     (`commit_fn`) i `done`; `CHANGES_REQUESTED` → poprawka Fridaya, maks. `MAX_REVIEW_ROUNDS`
-    rund, potem `blocked`. `timeout` obejmuje całą pracę. `query_fn` w testach to atrapa.
+    rund, potem `blocked`. Limit → `blocked` ze znacznikiem w logu; ponowne `run` wznawia
+    sesję Fridaya. `timeout` obejmuje całą pracę. `query_fn` w testach to atrapa.
     """
 
     def __init__(
@@ -170,12 +213,19 @@ class FridayRunner:
         self._commit_fn = commit_fn
 
     async def run(self, task_id: str) -> RunResult:
-        """Wykonaj zadanie. Brak zadania lub nie-`todo` → wyjątek z `TaskStore.claim`."""
-        task = self.store.claim(task_id)
+        """Wykonaj zadanie `todo` albo wznów zadanie wstrzymane przez limit.
+
+        Brak zadania lub inny status → wyjątek z `TaskStore`.
+        """
+        paused, session = limit_pause(self.store.get(task_id))
+        task = self.store.claim(task_id, resume_blocked=paused)
+        if paused:
+            self.store.append_log(task_id, RESUME_ENTRY.format(session=session or NO_SESSION))
         self.store.append_log(task_id, f"Friday: start w {self.workdir}")
+        prompt = resume_prompt(task) if paused else task_prompt(task)
         deadline = asyncio.get_running_loop().time() + self.timeout
         try:
-            reply = await self._work(task_id, task_prompt(task), None, deadline)
+            reply = await self._work(task_id, prompt, session, deadline)
             result = self._finish(task_id, reply)
             if result.status != "review" or self.reviewer is None:
                 return result
@@ -263,7 +313,7 @@ class FridayRunner:
         self, task_id: str, reason: str, outcome: str, text: str, reply: Reply, rounds: int
     ) -> RunResult:
         """Zablokuj zadanie w trakcie recenzji i zwróć wynik."""
-        status = self._block(task_id, reason)
+        status = self._block(task_id, reason, outcome, reply.session_id)
         return RunResult(task_id, status, outcome, text, reply.session_id, rounds)
 
     def _finish(self, task_id: str, reply: Reply) -> RunResult:
@@ -272,12 +322,18 @@ class FridayRunner:
             self.store.append_log(task_id, f"Friday: {one_line(reply.text)}")
             status = self.store.update_status(task_id, "review").status
         else:
-            status = self._block(task_id, f"{reply.outcome} — {reply.text}")
+            reason = f"{reply.outcome} — {reply.text}"
+            status = self._block(task_id, reason, reply.outcome, reply.session_id)
         return RunResult(task_id, status, reply.outcome, reply.text, reply.session_id)
 
-    def _block(self, task_id: str, reason: str) -> str:
-        """Wpis o błędzie i status `blocked`."""
+    def _block(
+        self, task_id: str, reason: str, outcome: str = "", session_id: str | None = None
+    ) -> str:
+        """Wpis o błędzie i status `blocked`; przy limicie także znacznik z sesją do wznowienia."""
         self.store.append_log(task_id, f"Friday: błąd: {one_line(reason)}")
+        if outcome == OUTCOME_RATE_LIMIT:
+            session = session_id or NO_SESSION
+            self.store.append_log(task_id, LIMIT_ENTRY.format(session=session))
         return self.store.update_status(task_id, "blocked").status
 
     def _block_quietly(self, task_id: str, reason: str) -> None:

@@ -116,12 +116,13 @@ class TaskStore:
             _write(path, changed)
         return changed
 
-    def claim(self, task_id: str) -> Task:
+    def claim(self, task_id: str, resume_blocked: bool = False) -> Task:
         """Zajmij zadanie: `todo → in_progress` pod plikiem blokady `.<id>.lock`.
 
         Blokada obejmuje odczyt, sprawdzenie statusu i zapis, więc z kilku równoczesnych
         wywołań tylko jedno się powiedzie. Pozostałe (i każde późniejsze, bo status nie jest
-        już `todo`) kończą się `TaskClaimError`.
+        już `todo`) kończą się `TaskClaimError`. Z `resume_blocked` zadanie `blocked` też
+        można zająć (`blocked → todo → in_progress`), np. po wyczerpaniu limitu.
         """
         self._path(task_id)
         self.active_dir.mkdir(parents=True, exist_ok=True)
@@ -134,6 +135,8 @@ class TaskStore:
             ) from None
         try:
             task = self.get(task_id)
+            if task.status == "blocked" and resume_blocked:
+                task = self.update_status(task_id, "todo")
             if task.status != "todo":
                 raise TaskClaimError(
                     f"Zadania {task_id} nie można zająć: status '{task.status}', wymagany 'todo'."
