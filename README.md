@@ -1,3 +1,143 @@
 # Jarvis
 
 Lokalny asystent głosowy i tekstowy po polsku, oparty na Claude Agent SDK, który prowadzi zadania w vaulcie Obsidiana i przekazuje je agentowi programistycznemu.
+
+To projekt osobisty, a nie produkt. Kod jest publiczny, ale Jarvis jest pisany na potrzeby
+jednej osoby i działa na jej własnym koncie Claude. Jeśli chcesz go uruchomić, używasz własnego
+logowania i własnej subskrypcji.
+
+## Jak to działa
+
+```
+klienci (CLI; później głos)
+        │  HTTP, tylko 127.0.0.1, token w nagłówku
+        ▼
+usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
+        │                ──► TaskStore (notatki w vaulcie)
+        └──► runner Fridaya (Agent SDK, katalog roboczy repo) ──► recenzent
+```
+
+- **Jarvis** rozmawia po polsku, może szukać w internecie (narzędzia wbudowane w Agent SDK)
+  i zakłada zadania jako notatki Markdown w vaulcie Obsidiana
+  (`<vault>/20 Zadania/Aktywne/`, format w [`docs/task-format.md`](docs/task-format.md)).
+- **Friday** to agent programistyczny. Na komendę bierze zadanie `todo`, pracuje w swoim
+  katalogu roboczym, a niezależny **recenzent** sprawdza wynik. Po zatwierdzeniu zmiany są
+  commitowane, po trzech odrzuceniach zadanie dostaje status `blocked`.
+- Klienci nie mają własnej logiki: wysyłają tekst do usługi i wyświetlają odpowiedź.
+
+Tryb głosowy (Piper, faster-whisper, Silero VAD, openWakeWord, wszystko lokalnie) jest w
+przygotowaniu.
+
+## Wymagania
+
+- Python 3.12 lub nowszy
+- [uv](https://docs.astral.sh/uv/)
+- git
+- [Claude Code](https://code.claude.com/docs) i konto z subskrypcją Claude (Pro lub wyższą)
+- vault Obsidiana (zwykły folder poza repo)
+
+## Instalacja
+
+```bash
+git clone <adres-repo> jarvis
+cd jarvis
+uv sync
+```
+
+Komendy uruchamiasz przez `uv run jarvis …` z katalogu repo.
+
+## Logowanie subskrypcją
+
+Jarvis nie używa klucza API ani żadnej płatnej usługi. Agent SDK uruchamia Claude Code, który
+korzysta z Twojego logowania claude.ai.
+
+1. Zaloguj się raz w terminalu: uruchom `claude` i wpisz `/login`, wybierając konto z
+   subskrypcją.
+2. Upewnij się, że **nie** masz ustawionego `ANTHROPIC_API_KEY` (ani w środowisku, ani w
+   `.env`). Klucz API ma pierwszeństwo przed subskrypcją, dlatego Jarvis sprawdza to przy
+   starcie i odmawia uruchomienia, gdy klucz jest ustawiony, nawet z pustą wartością.
+
+Gdy skończy się limit subskrypcji, Jarvis odpowiada komunikatem (z godziną odnowienia, gdy jest znana), a
+zadanie Fridaya dostaje status `blocked` z powodem `limit`. Ponowne `jarvis run` wznawia tę
+samą sesję.
+
+## Konfiguracja (`.env`)
+
+Skopiuj wzór i uzupełnij:
+
+```bash
+cp .env.example .env
+```
+
+| Zmienna | Opis | Domyślnie |
+|---|---|---|
+| `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
+| `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty | `./private` |
+| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `usage.jsonl` | `./logs` |
+| `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
+| `JARVIS_PORT` | port usługi | `8765` |
+| `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
+| `FRIDAY_WORKDIR` | repo, w którym pracuje Friday | katalog repo Jarvisa |
+| `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
+
+Ścieżki względne są liczone od katalogu repo. Zmienne środowiska mają pierwszeństwo przed
+`.env`. Token możesz wygenerować tak:
+
+```bash
+uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Plik `.env` jest prywatny i jest w `.gitignore`. Nie commituj go.
+
+Prompty agentów są opcjonalne: `private/prompts/jarvis.md`, `private/prompts/friday.md`,
+`private/prompts/reviewer.md`. Jeśli pliku brak, kod używa krótkiego promptu domyślnego.
+
+## Komendy
+
+Najpierw uruchom usługę (w osobnym terminalu, działa do Ctrl+C):
+
+```bash
+uv run jarvis serve
+```
+
+Pozostałe komendy łączą się z usługą przez HTTP:
+
+```bash
+uv run jarvis chat "Załóż zadanie: dodać testy do modułu X"   # jedna wiadomość
+uv run jarvis chat                                            # rozmowa do pustej linii lub „koniec”
+uv run jarvis chat --session <id> "A co z terminem?"          # kontynuacja rozmowy
+uv run jarvis task list                                       # wszystkie zadania
+uv run jarvis task list --status todo                         # zadania o danym statusie
+uv run jarvis task show T-0001                                # pełne zadanie z sekcjami
+uv run jarvis run T-0001                                      # przekaż zadanie Fridayowi
+uv run jarvis usage                                           # licznik wywołań modelu
+```
+
+Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
+
+Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
+(szczegóły w [`docs/task-format.md`](docs/task-format.md)).
+
+## Bezpieczeństwo
+
+- Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
+- Jarvis ma dostęp tylko do wyszukiwania w internecie i własnych narzędzi do zadań.
+- Friday może czytać i edytować pliki w swoim katalogu roboczym oraz uruchamiać testy i
+  `ruff`. Nie może robić `git push`, przepisywać historii ani zmieniać gałęzi. Commit robi kod
+  Jarvisa dopiero po zatwierdzeniu przez recenzenta.
+- Recenzent ma dostęp tylko do odczytu (plus testy i `ruff`).
+
+## Testy
+
+```bash
+uv run pytest
+uv run ruff check .
+```
+
+Testy z markerem `live` (wywołują model) i `slow` (ciężkie modele lokalne) są domyślnie
+pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
+
+## Dokumentacja
+
+- [`docs/task-format.md`](docs/task-format.md): format notatki zadania i przejścia statusów
+- [`docs/agent-sdk-notes.md`](docs/agent-sdk-notes.md): notatki o Claude Agent SDK
