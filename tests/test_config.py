@@ -25,6 +25,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.log_level == "INFO"
     assert settings.stt_model == "small"
     assert settings.stt_device == "cpu"
+    assert settings.vad_silence_ms == 800
 
 
 def test_overrides(tmp_path: Path) -> None:
@@ -39,6 +40,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_LOG_LEVEL="debug",
         JARVIS_STT_MODEL="medium",
         JARVIS_STT_DEVICE="CUDA",
+        JARVIS_VAD_SILENCE_MS="1200",
     )
     assert settings.private_dir == tmp_path / "priv"
     assert settings.log_dir == tmp_path / "logs"
@@ -49,6 +51,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.log_level == "DEBUG"
     assert settings.stt_model == "medium"
     assert settings.stt_device == "cuda"
+    assert settings.vad_silence_ms == 1200
 
 
 def test_relative_paths_resolve_from_repo(tmp_path: Path) -> None:
@@ -64,8 +67,10 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         FRIDAY_WORKDIR="",
         JARVIS_STT_MODEL="",
         JARVIS_STT_DEVICE="",
+        JARVIS_VAD_SILENCE_MS="",
     )
     assert settings.port == 8765
+    assert settings.vad_silence_ms == 800
     assert settings.stt_model == "small"
     assert settings.stt_device == "cpu"
     assert settings.local_token is None
@@ -131,8 +136,15 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_LOG_LEVEL",
         "JARVIS_STT_MODEL",
         "JARVIS_STT_DEVICE",
+        "JARVIS_VAD_SILENCE_MS",
     ):
         assert f"\n{name}=" in text
+
+
+@pytest.mark.parametrize("silence", ["abc", "0", "-5", "1.5"])
+def test_invalid_vad_silence_rejected(tmp_path: Path, silence: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_VAD_SILENCE_MS"):
+        _load(tmp_path, JARVIS_VAD_SILENCE_MS=silence)
 
 
 def test_rejects_unknown_stt_device(tmp_path: Path) -> None:

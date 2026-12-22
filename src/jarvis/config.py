@@ -22,6 +22,7 @@ DEFAULT_PORT = 8765
 DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "cpu"
+DEFAULT_VAD_SILENCE_MS = 800
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 
 
@@ -43,6 +44,7 @@ class Settings:
     log_level: str
     stt_model: str
     stt_device: str
+    vad_silence_ms: int
 
 
 def load_settings(
@@ -72,6 +74,7 @@ def load_settings(
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
+        vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
     )
 
 
@@ -111,6 +114,19 @@ def _port(raw: str | None) -> int:
     if not 1 <= port <= 65535:
         raise ConfigError(f"JARVIS_PORT={port} jest poza zakresem 1–65535.")
     return port
+
+
+def _vad_silence_ms(raw: str | None) -> int:
+    """Sparsuj długość ciszy kończącej nagranie (dodatnia liczba milisekund)."""
+    if not raw:
+        return DEFAULT_VAD_SILENCE_MS
+    try:
+        silence_ms = int(raw)
+    except ValueError:
+        raise ConfigError(f"JARVIS_VAD_SILENCE_MS={raw!r} nie jest liczbą całkowitą.") from None
+    if silence_ms <= 0:
+        raise ConfigError(f"JARVIS_VAD_SILENCE_MS={silence_ms} musi być większe od zera.")
+    return silence_ms
 
 
 def _log_level(raw: str) -> str:
