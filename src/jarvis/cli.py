@@ -167,13 +167,13 @@ def voice() -> None:
 
 def build_voice_loop(client: JarvisClient) -> VoiceLoop:
     """Pętla push-to-talk: mikrofon, STT z `.env`, usługa przez `client`, głos Piper."""
-    from jarvis.voice import ptt, stt, tts
+    from jarvis.voice import ptt, speech, stt, tts
 
     speaker = tts.Tts()
     return ptt.VoiceLoop(
         chat=client.chat,
         transcribe=stt.Stt.from_settings(load_settings()).transcribe,
-        speak=lambda text: tts.play_sounddevice(speaker.synthesize(text)),
+        speak=lambda text: speech.speak_sentences(text, speaker.synthesize, tts.play_sounddevice),
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
     )
