@@ -80,7 +80,7 @@ class Stt:
         if self._model is None:
             try:
                 self._model = self._loader(self._model_name, self._device)
-            except (RuntimeError, ValueError, OSError) as exc:
+            except Exception as exc:  # np. brak sieci przy pierwszym pobraniu modelu
                 raise SttError(
                     f"Nie można wczytać modelu rozpoznawania mowy {self._model_name!r} "
                     f"na urządzeniu {self._device!r}: {exc}"

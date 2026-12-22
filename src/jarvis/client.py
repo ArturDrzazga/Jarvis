@@ -33,6 +33,10 @@ class JarvisClient:
         """Zamknij połączenie HTTP."""
         self._http.close()
 
+    def health(self) -> dict[str, Any]:
+        """Sprawdź, czy usługa działa: `{status}`."""
+        return self._request("GET", "/health")
+
     def chat(self, message: str, session_id: str | None = None) -> dict[str, Any]:
         """Jedna tura rozmowy: `{session_id, text, outcome}`."""
         body = {"message": message, "session_id": session_id}

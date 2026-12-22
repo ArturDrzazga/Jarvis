@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 
 from jarvis.client import ClientError, JarvisClient
 from jarvis.config import DEFAULT_ENV_FILE, ConfigError, load_settings
 from jarvis.guard import ensure_subscription_only
+
+if TYPE_CHECKING:
+    from jarvis.voice.ptt import VoiceLoop
 
 MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
 EXIT_WORDS = frozenset({"koniec", "exit", "quit"})
@@ -146,6 +149,37 @@ def say(
 
 
 @app.command()
+def voice() -> None:
+    """Rozmowa głosowa push-to-talk: Enter zaczyna i kończy nagranie."""
+    from jarvis.voice import ptt, stt  # import tu: głos ładuje ciężkie biblioteki
+
+    client = make_client()
+    try:
+        client.health()
+        build_voice_loop(client).run()
+    except (ClientError, ptt.MicrophoneError, stt.SttError) as exc:
+        _fail(exc)
+    except KeyboardInterrupt:
+        typer.echo("")
+    finally:
+        client.close()
+
+
+def build_voice_loop(client: JarvisClient) -> VoiceLoop:
+    """Pętla push-to-talk: mikrofon, STT z `.env`, usługa przez `client`, głos Piper."""
+    from jarvis.voice import ptt, stt, tts
+
+    speaker = tts.Tts()
+    return ptt.VoiceLoop(
+        chat=client.chat,
+        transcribe=stt.Stt.from_settings(load_settings()).transcribe,
+        speak=lambda text: tts.play_sounddevice(speaker.synthesize(text)),
+        recorder=ptt.SoundDeviceRecorder(),
+        echo=typer.echo,
+    )
+
+
+@app.command()
 def usage() -> None:
     """Licznik wywołań modelu."""
     data = _call(lambda client: client.usage())
@@ -165,7 +199,7 @@ def _call[T](action: Callable[[JarvisClient], T]) -> T:
         client.close()
 
 
-def _fail(exc: ClientError) -> NoReturn:
+def _fail(exc: Exception) -> NoReturn:
     """Wypisz komunikat błędu na stderr i zakończ z kodem 1."""
     typer.echo(str(exc), err=True)
     raise typer.Exit(1)

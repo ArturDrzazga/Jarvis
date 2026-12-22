@@ -121,6 +121,13 @@ uv run jarvis say "Dzień dobry"                               # wypowiedz tekst
 uv run jarvis say "Dzień dobry" --output powitanie.wav        # zapisz do pliku WAV
 ```
 
+Rozmowa głosowa push-to-talk wymaga działającej usługi (`jarvis serve`) i mikrofonu:
+Enter zaczyna nagranie, drugi Enter je kończy, „koniec” wychodzi.
+
+```bash
+uv run jarvis voice                                           # mów do Jarvisa, słuchaj odpowiedzi
+```
+
 Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
 
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`

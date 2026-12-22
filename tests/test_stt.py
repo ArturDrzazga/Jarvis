@@ -113,6 +113,17 @@ def test_load_error_has_polish_message() -> None:
         Stt("small", "cuda", loader=loader).transcribe(AUDIO)
 
 
+def test_any_load_error_has_polish_message() -> None:
+    class OfflineError(Exception):  # np. błąd huggingface_hub bez sieci, spoza OSError
+        pass
+
+    def loader(name: str, device: str) -> FakeModel:
+        raise OfflineError("brak sieci")
+
+    with pytest.raises(SttError, match="Nie można wczytać modelu .*'small'.*brak sieci"):
+        Stt("small", "cpu", loader=loader).transcribe(AUDIO)
+
+
 def test_transcription_error_has_polish_message() -> None:
     class BrokenModel:
         def transcribe(self, audio: Samples, language: str) -> tuple[Iterator[FakeSegment], None]:
