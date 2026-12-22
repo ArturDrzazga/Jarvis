@@ -1,0 +1,76 @@
+"""Klient HTTP usługi Jarvisa: CLI rozmawia z Jarvisem tylko przez API."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+TOKEN_HEADER = "X-Jarvis-Token"  # ta sama nazwa co w `jarvis.api` (bez importu usługi)
+SERVICE_DOWN_TEXT = "Jarvis nie działa, uruchom `jarvis serve`."
+TIMEOUT_TEXT = "Jarvis nie odpowiedział na czas. Spróbuj ponownie."
+DEFAULT_TIMEOUT = 10.0
+CHAT_TIMEOUT = 600.0  # tura rozmowy z modelem może trwać kilka minut
+
+
+class ClientError(Exception):
+    """Błąd wywołania usługi z komunikatem dla użytkownika (po polsku)."""
+
+
+class JarvisClient:
+    """Wywołania endpointów usługi Jarvisa."""
+
+    def __init__(self, base_url: str, token: str, transport: httpx.BaseTransport | None = None):
+        self._http = httpx.Client(
+            base_url=base_url,
+            headers={TOKEN_HEADER: token},
+            timeout=DEFAULT_TIMEOUT,
+            transport=transport,
+        )
+
+    def close(self) -> None:
+        """Zamknij połączenie HTTP."""
+        self._http.close()
+
+    def chat(self, message: str, session_id: str | None = None) -> dict[str, Any]:
+        """Jedna tura rozmowy: `{session_id, text, outcome}`."""
+        body = {"message": message, "session_id": session_id}
+        return self._request("POST", "/chat", json=body, timeout=CHAT_TIMEOUT)
+
+    def list_tasks(self, status: str | None = None) -> list[dict[str, Any]]:
+        """Lista zadań, opcjonalnie o danym statusie."""
+        params = {"status": status} if status is not None else None
+        return self._request("GET", "/tasks", params=params)
+
+    def show_task(self, task_id: str) -> dict[str, Any]:
+        """Pełne zadanie z treścią sekcji."""
+        return self._request("GET", f"/tasks/{task_id}")
+
+    def usage(self) -> dict[str, Any]:
+        """Licznik wywołań modelu: `{calls, by_outcome, entries}`."""
+        return self._request("GET", "/usage")
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """Wywołaj endpoint; błędy połączenia i HTTP zamień na `ClientError`."""
+        try:
+            response = self._http.request(method, path, **kwargs)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise ClientError(SERVICE_DOWN_TEXT) from None
+        except httpx.TimeoutException:
+            raise ClientError(TIMEOUT_TEXT) from None
+        except httpx.TransportError as exc:
+            raise ClientError(f"Błąd połączenia z Jarvisem: {exc}") from None
+        if response.is_error:
+            raise ClientError(_error_text(response))
+        return response.json()
+
+
+def _error_text(response: httpx.Response) -> str:
+    """Komunikat z pola `detail` odpowiedzi usługi albo ogólny z kodem HTTP."""
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    if isinstance(detail, str) and detail:
+        return detail
+    return f"Usługa Jarvisa zwróciła błąd HTTP {response.status_code}."

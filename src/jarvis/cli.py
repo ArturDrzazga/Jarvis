@@ -1,10 +1,29 @@
-"""Wiersz poleceń `jarvis`."""
+"""Wiersz poleceń `jarvis`: usługa (`serve`) i klient, który rozmawia z nią tylko przez API."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Annotated, NoReturn
+
 import typer
 
+from jarvis.client import ClientError, JarvisClient
+from jarvis.config import DEFAULT_ENV_FILE, ConfigError, load_settings
+from jarvis.guard import ensure_subscription_only
+
+MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
+EXIT_WORDS = frozenset({"koniec", "exit", "quit"})
+TASK_SECTIONS = (
+    ("goal", "Cel"),
+    ("criteria", "Kryteria ukończenia"),
+    ("notes", "Notatki"),
+    ("log", "Log wykonania"),
+)
+
 app = typer.Typer(help="Jarvis — lokalny asystent.", no_args_is_help=True)
+task_app = typer.Typer(help="Zadania w vaulcie.", no_args_is_help=True)
+app.add_typer(task_app, name="task")
 
 
 @app.callback()
@@ -18,3 +37,102 @@ def serve() -> None:
     from jarvis.api import serve as run_service  # import tu: CLI nie ładuje silnika
 
     run_service()
+
+
+def make_client(
+    environ: Mapping[str, str] | None = None, env_file: Path | None = DEFAULT_ENV_FILE
+) -> JarvisClient:
+    """Klient usługi z adresem i tokenem z konfiguracji (po sprawdzeniu strażnika)."""
+    ensure_subscription_only(environ, env_file)
+    try:
+        settings = load_settings(environ, env_file)
+    except ConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    if not settings.local_token:
+        raise SystemExit(MISSING_TOKEN_TEXT)
+    return JarvisClient(f"http://{settings.host}:{settings.port}", settings.local_token)
+
+
+@app.command()
+def chat(
+    message: Annotated[str | None, typer.Argument(help="Wiadomość; bez niej tryb rozmowy.")] = None,
+    session: Annotated[str | None, typer.Option(help="Kontynuuj rozmowę o tym id.")] = None,
+) -> None:
+    """Porozmawiaj z Jarvisem: jedna wiadomość albo rozmowa do „koniec”."""
+    client = make_client()
+    try:
+        if message is not None:
+            reply = client.chat(message, session)
+            typer.echo(reply["text"])
+            if reply.get("session_id"):
+                typer.echo(f"(sesja: {reply['session_id']})", err=True)
+        else:
+            _conversation(client, session)
+    except ClientError as exc:
+        _fail(exc)
+    finally:
+        client.close()
+
+
+def _conversation(client: JarvisClient, session_id: str | None) -> None:
+    """Pętla rozmowy; pusta linia, „koniec” albo koniec wejścia kończy."""
+    typer.echo("Rozmowa z Jarvisem. Napisz „koniec”, aby zakończyć.")
+    while True:
+        try:
+            line = input("Ty: ").strip()
+        except EOFError:
+            return
+        if not line or line.lower() in EXIT_WORDS:
+            return
+        reply = client.chat(line, session_id)
+        session_id = reply.get("session_id") or session_id
+        typer.echo(f"Jarvis: {reply['text']}")
+
+
+@task_app.command("list")
+def task_list(
+    status: Annotated[str | None, typer.Option(help="Tylko zadania o tym statusie.")] = None,
+) -> None:
+    """Lista zadań."""
+    tasks = _call(lambda client: client.list_tasks(status))
+    if not tasks:
+        typer.echo("Brak zadań.")
+    for task in tasks:
+        typer.echo(f"{task['id']}  [{task['status']}]  {task['title']}  ({task['priority']})")
+
+
+@task_app.command("show")
+def task_show(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-0001.")]) -> None:
+    """Pełne zadanie z treścią sekcji."""
+    task = _call(lambda client: client.show_task(task_id))
+    typer.echo(f"{task['id']} — {task['title']}")
+    typer.echo(f"Status: {task['status']}  Priorytet: {task['priority']}  Agent: {task['agent']}")
+    typer.echo(f"Utworzono: {task['created']}  Zmieniono: {task['updated']}")
+    for key, heading in TASK_SECTIONS:
+        typer.echo(f"\n## {heading}\n{task.get(key) or '(brak)'}")
+
+
+@app.command()
+def usage() -> None:
+    """Licznik wywołań modelu."""
+    data = _call(lambda client: client.usage())
+    typer.echo(f"Wywołania modelu: {data['calls']}")
+    for outcome, count in sorted(data["by_outcome"].items()):
+        typer.echo(f"  {outcome}: {count}")
+
+
+def _call[T](action: Callable[[JarvisClient], T]) -> T:
+    """Wykonaj jedno wywołanie API; błąd → komunikat na stderr i kod wyjścia 1."""
+    client = make_client()
+    try:
+        return action(client)
+    except ClientError as exc:
+        _fail(exc)
+    finally:
+        client.close()
+
+
+def _fail(exc: ClientError) -> NoReturn:
+    """Wypisz komunikat błędu na stderr i zakończ z kodem 1."""
+    typer.echo(str(exc), err=True)
+    raise typer.Exit(1)

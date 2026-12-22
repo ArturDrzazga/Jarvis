@@ -1,0 +1,293 @@
+"""Testy klienta CLI z atrapą HTTP (`httpx.MockTransport`), bez usługi i bez modelu."""
+
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from jarvis import cli
+from jarvis.client import SERVICE_DOWN_TEXT, TIMEOUT_TEXT, TOKEN_HEADER, JarvisClient
+
+TOKEN = "sekretny-token"
+BASE_URL = "http://127.0.0.1:8765"
+
+TASK = {
+    "id": "T-0001",
+    "title": "Napisać testy",
+    "status": "todo",
+    "agent": "friday",
+    "priority": "normal",
+    "created": "2026-12-22",
+    "updated": "2026-12-22",
+}
+
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture
+def requests() -> list[httpx.Request]:
+    return []
+
+
+@pytest.fixture
+def use_handler(
+    monkeypatch: pytest.MonkeyPatch, requests: list[httpx.Request]
+) -> Callable[[Handler], None]:
+    """Podmień `make_client` na klienta z atrapą HTTP; zapisuje żądania."""
+
+    def install(handler: Handler) -> None:
+        def recording(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return handler(request)
+
+        transport = httpx.MockTransport(recording)
+        monkeypatch.setattr(cli, "make_client", lambda: JarvisClient(BASE_URL, TOKEN, transport))
+
+    return install
+
+
+def _json(request: httpx.Request) -> dict[str, object]:
+    return json.loads(request.content)
+
+
+# --- chat ---
+
+
+def test_chat_single_message(runner, use_handler, requests) -> None:
+    use_handler(
+        lambda r: httpx.Response(200, json={"session_id": "s-1", "text": "Cześć!", "outcome": "ok"})
+    )
+    result = runner.invoke(cli.app, ["chat", "Dzień dobry"])
+    assert result.exit_code == 0, result.output
+    assert "Cześć!" in result.stdout
+    assert "s-1" in result.stderr
+    (request,) = requests
+    assert request.method == "POST"
+    assert request.url.path == "/chat"
+    assert request.headers[TOKEN_HEADER] == TOKEN
+    assert _json(request) == {"message": "Dzień dobry", "session_id": None}
+
+
+def test_chat_continues_given_session(runner, use_handler, requests) -> None:
+    use_handler(
+        lambda r: httpx.Response(200, json={"session_id": "s-9", "text": "Tak.", "outcome": "ok"})
+    )
+    result = runner.invoke(cli.app, ["chat", "I co dalej?", "--session", "s-9"])
+    assert result.exit_code == 0, result.output
+    assert _json(requests[0])["session_id"] == "s-9"
+
+
+def test_chat_conversation_keeps_session(runner, use_handler, requests) -> None:
+    replies = iter(["Pierwsza.", "Druga."])
+    use_handler(
+        lambda r: httpx.Response(
+            200, json={"session_id": "s-1", "text": next(replies), "outcome": "ok"}
+        )
+    )
+    result = runner.invoke(cli.app, ["chat"], input="raz\ndwa\nkoniec\n")
+    assert result.exit_code == 0, result.output
+    assert "Jarvis: Pierwsza." in result.stdout
+    assert "Jarvis: Druga." in result.stdout
+    assert [_json(r) for r in requests] == [
+        {"message": "raz", "session_id": None},
+        {"message": "dwa", "session_id": "s-1"},
+    ]
+
+
+def test_chat_conversation_ends_on_eof(runner, use_handler, requests) -> None:
+    use_handler(lambda r: httpx.Response(500))
+    result = runner.invoke(cli.app, ["chat"], input="")
+    assert result.exit_code == 0, result.output
+    assert requests == []
+
+
+def test_chat_prints_rate_limit_reply(runner, use_handler) -> None:
+    text = "Wyczerpałem limit subskrypcji. Spróbuj po 15:00."
+    use_handler(
+        lambda r: httpx.Response(
+            200, json={"session_id": None, "text": text, "outcome": "rate_limit"}
+        )
+    )
+    result = runner.invoke(cli.app, ["chat", "Hej"])
+    assert result.exit_code == 0, result.output
+    assert text in result.stdout
+
+
+# --- zadania ---
+
+
+def test_task_list(runner, use_handler, requests) -> None:
+    use_handler(lambda r: httpx.Response(200, json=[TASK]))
+    result = runner.invoke(cli.app, ["task", "list"])
+    assert result.exit_code == 0, result.output
+    assert "T-0001" in result.stdout
+    assert "Napisać testy" in result.stdout
+    assert "todo" in result.stdout
+    assert requests[0].url.path == "/tasks"
+    assert "status" not in requests[0].url.params
+
+
+def test_task_list_with_status(runner, use_handler, requests) -> None:
+    use_handler(lambda r: httpx.Response(200, json=[]))
+    result = runner.invoke(cli.app, ["task", "list", "--status", "done"])
+    assert result.exit_code == 0, result.output
+    assert "Brak zadań." in result.stdout
+    assert requests[0].url.params["status"] == "done"
+
+
+def test_task_list_bad_status_shows_service_message(runner, use_handler) -> None:
+    detail = "Nieznany status 'xyz'. Dozwolone: todo, in_progress, blocked, done."
+    use_handler(lambda r: httpx.Response(400, json={"detail": detail}))
+    result = runner.invoke(cli.app, ["task", "list", "--status", "xyz"])
+    assert result.exit_code == 1
+    assert detail in result.stderr
+
+
+def test_task_show(runner, use_handler, requests) -> None:
+    detail = {**TASK, "goal": "Cel zadania.", "criteria": "- testy", "notes": "", "log": "- wpis"}
+    use_handler(lambda r: httpx.Response(200, json=detail))
+    result = runner.invoke(cli.app, ["task", "show", "T-0001"])
+    assert result.exit_code == 0, result.output
+    for fragment in ("T-0001 — Napisać testy", "## Cel", "Cel zadania.", "- testy", "- wpis"):
+        assert fragment in result.stdout
+    assert "(brak)" in result.stdout  # puste notatki
+    assert requests[0].url.path == "/tasks/T-0001"
+
+
+def test_task_show_not_found(runner, use_handler) -> None:
+    use_handler(lambda r: httpx.Response(404, json={"detail": "Nie ma zadania T-0042."}))
+    result = runner.invoke(cli.app, ["task", "show", "T-0042"])
+    assert result.exit_code == 1
+    assert "Nie ma zadania T-0042." in result.stderr
+
+
+# --- licznik ---
+
+
+def test_usage(runner, use_handler, requests) -> None:
+    data = {"calls": 3, "by_outcome": {"ok": 2, "rate_limit": 1}, "entries": []}
+    use_handler(lambda r: httpx.Response(200, json=data))
+    result = runner.invoke(cli.app, ["usage"])
+    assert result.exit_code == 0, result.output
+    assert "Wywołania modelu: 3" in result.stdout
+    assert "ok: 2" in result.stdout
+    assert "rate_limit: 1" in result.stdout
+    assert requests[0].url.path == "/usage"
+
+
+# --- błędy ---
+
+
+def _raise(exc: Exception) -> Handler:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "args", [["chat", "Hej"], ["chat"], ["task", "list"], ["task", "show", "T-0001"], ["usage"]]
+)
+def test_service_down_message(runner, use_handler, args) -> None:
+    use_handler(_raise(httpx.ConnectError("Connection refused")))
+    result = runner.invoke(cli.app, args, input="Hej\n")
+    assert result.exit_code == 1
+    assert SERVICE_DOWN_TEXT in result.stderr
+    assert "Traceback" not in result.output
+
+
+def test_timeout_message(runner, use_handler) -> None:
+    use_handler(_raise(httpx.ReadTimeout("timed out")))
+    result = runner.invoke(cli.app, ["chat", "Hej"])
+    assert result.exit_code == 1
+    assert TIMEOUT_TEXT in result.stderr
+
+
+def test_unauthorized_shows_detail(runner, use_handler) -> None:
+    detail = "Brak lub błędny token w nagłówku X-Jarvis-Token."
+    use_handler(lambda r: httpx.Response(401, json={"detail": detail}))
+    result = runner.invoke(cli.app, ["usage"])
+    assert result.exit_code == 1
+    assert detail in result.stderr
+
+
+def test_error_without_detail_shows_status(runner, use_handler) -> None:
+    use_handler(lambda r: httpx.Response(502, text="Bad gateway"))
+    result = runner.invoke(cli.app, ["usage"])
+    assert result.exit_code == 1
+    assert "HTTP 502" in result.stderr
+
+
+def test_real_connection_refused() -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    client = JarvisClient(f"http://127.0.0.1:{port}", TOKEN)
+    try:
+        with pytest.raises(cli.ClientError, match="jarvis serve"):
+            client.usage()
+    finally:
+        client.close()
+
+
+# --- konfiguracja klienta ---
+
+
+def test_make_client_uses_settings(tmp_path: Path) -> None:
+    env = {
+        "JARVIS_VAULT_DIR": str(tmp_path),
+        "JARVIS_HOST": "localhost",
+        "JARVIS_PORT": "9001",
+        "JARVIS_LOCAL_TOKEN": TOKEN,
+    }
+    client = cli.make_client(env, env_file=None)
+    try:
+        assert str(client._http.base_url) == "http://localhost:9001"
+        assert client._http.headers[TOKEN_HEADER] == TOKEN
+    finally:
+        client.close()
+
+
+def test_make_client_requires_token(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="JARVIS_LOCAL_TOKEN"):
+        cli.make_client({"JARVIS_VAULT_DIR": str(tmp_path)}, env_file=None)
+
+
+def test_make_client_config_error() -> None:
+    with pytest.raises(SystemExit, match="JARVIS_VAULT_DIR"):
+        cli.make_client({}, env_file=None)
+
+
+def test_make_client_refuses_api_key(tmp_path: Path) -> None:
+    env = {"JARVIS_VAULT_DIR": str(tmp_path), "JARVIS_LOCAL_TOKEN": TOKEN, "ANTHROPIC_API_KEY": ""}
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        cli.make_client(env, env_file=None)
+
+
+# --- izolacja od silnika ---
+
+
+def test_cli_module_does_not_import_engine() -> None:
+    code = (
+        "import sys, jarvis.cli\n"
+        "bad = [m for m in ('jarvis.engine', 'jarvis.api', 'jarvis.tools', 'claude_agent_sdk',"
+        " 'fastapi') if m in sys.modules]\n"
+        "print(','.join(bad))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == ""
