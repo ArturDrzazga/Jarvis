@@ -7,7 +7,9 @@ requires-python = ">=3.12"
 dependencies = [
     "claude-agent-sdk>=0.2.195",
     "fastapi>=0.168.4",
+    "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
+    "numpy>=2.5.5",
     "piper-tts>=1.9.2",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.5",

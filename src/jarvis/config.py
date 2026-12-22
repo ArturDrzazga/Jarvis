@@ -20,6 +20,9 @@ DEFAULT_LOG_DIR = "./logs"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_STT_MODEL = "small"
+DEFAULT_STT_DEVICE = "cpu"
+STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 
 
 class ConfigError(ValueError):
@@ -38,6 +41,8 @@ class Settings:
     local_token: str | None
     friday_workdir: Path
     log_level: str
+    stt_model: str
+    stt_device: str
 
 
 def load_settings(
@@ -65,6 +70,8 @@ def load_settings(
         local_token=values.get("JARVIS_LOCAL_TOKEN") or None,
         friday_workdir=_path(values.get("FRIDAY_WORKDIR") or str(REPO_DIR)),
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
+        stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
+        stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
     )
 
 
@@ -113,3 +120,12 @@ def _log_level(raw: str) -> str:
         allowed = ", ".join(sorted(LOG_LEVELS))
         raise ConfigError(f"JARVIS_LOG_LEVEL={raw!r} jest nieznany. Dozwolone: {allowed}.")
     return level
+
+
+def _stt_device(raw: str) -> str:
+    """Sprawdź urządzenie dla STT (faster-whisper)."""
+    device = raw.lower()
+    if device not in STT_DEVICES:
+        allowed = ", ".join(sorted(STT_DEVICES))
+        raise ConfigError(f"JARVIS_STT_DEVICE={raw!r} jest nieznane. Dozwolone: {allowed}.")
+    return device
