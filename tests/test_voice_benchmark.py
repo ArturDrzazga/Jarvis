@@ -1,0 +1,177 @@
+"""Testy skryptu `scripts/voice_benchmark.py` (atrapy, sztuczny zegar) i dokumentu wyników."""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from jarvis.voice.tts import Audio
+
+REPO_DIR = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_DIR / "scripts" / "voice_benchmark.py"
+DOC = REPO_DIR / "docs" / "voice-benchmark.md"
+
+
+def _load_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("jarvis_voice_benchmark_script", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+vb = _load_script()
+
+
+class StepClock:
+    """Zegar zwracający kolejne wartości z listy."""
+
+    def __init__(self, values: list[float]) -> None:
+        self._values: Iterator[float] = iter(values)
+
+    def __call__(self) -> float:
+        return next(self._values)
+
+
+class FakeTts:
+    """Audio 16 kHz: 0,1 s na znak tekstu."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def synthesize(self, text: str) -> Audio:
+        self.texts.append(text)
+        return Audio(b"\x00\x00" * 1600 * len(text), 16000)
+
+
+class FakeStt:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.calls = 0
+
+    def transcribe(self, audio: Audio) -> str:
+        self.calls += 1
+        return self.text
+
+
+# --- WER ---
+
+
+def test_wer_identical_ignores_case_and_punctuation() -> None:
+    assert vb.word_error_rate("Utwórz zadanie testowe.", "utwórz, zadanie testowe") == 0.0
+
+
+def test_wer_counts_substitution_insertion_deletion() -> None:
+    ref = "jeden dwa trzy cztery"
+    assert vb.word_error_rate(ref, "jeden dwa trzy pięć") == 0.25
+    assert vb.word_error_rate(ref, "jeden dwa trzy cztery pięć") == 0.25
+    assert vb.word_error_rate(ref, "jeden trzy cztery") == 0.25
+    assert vb.word_error_rate(ref, "") == 1.0
+
+
+def test_wer_empty_reference() -> None:
+    assert vb.word_error_rate("", "") == 0.0
+    assert vb.word_error_rate("", "coś") == 1.0
+
+
+# --- mediana czasu ---
+
+
+def test_median_time_returns_last_result_and_median() -> None:
+    results = iter(["a", "b", "c"])
+    clock = StepClock([0.0, 1.0, 10.0, 13.0, 20.0, 22.0])  # czasy 1, 3, 2
+    result, seconds = vb.median_time(lambda: next(results), 3, clock)
+    assert (result, seconds) == ("c", 2.0)
+
+
+# --- TTS ---
+
+
+def test_bench_tts_measures_first_call_and_each_text() -> None:
+    tts = FakeTts()
+    texts = {"a": "abcd", "b": "abcdefgh"}
+    clock = StepClock([0.0, 5.0] + [0.0, 0.2, 0.0, 0.2] + [0.0, 0.4, 0.0, 0.4])
+    first_s, results = vb.bench_tts(tts, texts, 2, clock)
+
+    assert first_s == 5.0
+    assert tts.texts == ["Test.", "abcd", "abcd", "abcdefgh", "abcdefgh"]
+    assert [(r.label, r.chars) for r in results] == [("a", 4), ("b", 8)]
+    assert [r.audio_s for r in results] == pytest.approx([0.4, 0.8])
+    assert [r.synth_s for r in results] == pytest.approx([0.2, 0.4])
+    assert [r.rtf for r in results] == pytest.approx([0.5, 0.5])
+
+
+# --- STT ---
+
+
+def test_bench_stt_per_model_first_call_median_and_wer() -> None:
+    created: list[tuple[str, str]] = []
+    stts = {"tiny": FakeStt("utwórz zadanie"), "small": FakeStt("Utwórz zadanie testowe.")}
+
+    def make_stt(model: str, device: str) -> FakeStt:
+        created.append((model, device))
+        return stts[model]
+
+    audio = Audio(b"\x00\x00" * 32000, 16000)  # 2 s
+    clock = StepClock([0.0, 3.0, 0.0, 1.0] + [0.0, 8.0, 0.0, 2.0])
+    results = vb.bench_stt(
+        make_stt, ["tiny", "small"], "cpu", audio, "utwórz zadanie testowe", 1, clock
+    )
+
+    assert created == [("tiny", "cpu"), ("small", "cpu")]
+    assert [s.calls for s in stts.values()] == [2, 2]  # pierwsze wywołanie + powtórzenie
+    tiny, small = results
+    assert (tiny.model, tiny.first_s, tiny.transcribe_s, tiny.audio_s) == ("tiny", 3.0, 1.0, 2.0)
+    assert tiny.wer == pytest.approx(1 / 3)
+    assert tiny.rtf == pytest.approx(0.5)
+    assert (small.text, small.wer, small.rtf) == ("Utwórz zadanie testowe.", 0.0, 1.0)
+
+
+# --- tabele ---
+
+
+def test_render_tts_table() -> None:
+    table = vb.render_tts_table(1.234, [vb.TtsResult("krótki", 23, 1.5, 0.3)])
+    assert "Pierwsze wywołanie (z wczytaniem głosu): 1.23 s" in table
+    assert "| Tekst | Znaki | Audio [s] | Synteza [s] | RTF |" in table
+    assert "| krótki | 23 | 1.50 | 0.30 | 0.200 |" in table
+
+
+def test_render_stt_table_escapes_pipe() -> None:
+    table = vb.render_stt_table([vb.SttResult("small", 4.0, 1.25, 5.0, "a | b", 0.5)])
+    assert table.splitlines()[0].startswith("| Model | Pierwsze wywołanie [s] |")
+    assert "| small | 4.00 | 1.25 | 0.250 | 50% | a / b |" in table
+
+
+# --- dokument z wynikami ---
+
+
+def _doc() -> str:
+    return DOC.read_text(encoding="utf-8")
+
+
+def test_doc_has_tts_results_table() -> None:
+    doc = _doc()
+    assert "| Tekst | Znaki | Audio [s] | Synteza [s] | RTF |" in doc
+    for label in vb.TTS_TEXTS:
+        assert re.search(rf"^\| {label} \| \d+ \|", doc, re.MULTILINE), label
+
+
+def test_doc_has_stt_row_for_each_default_model() -> None:
+    doc = _doc()
+    assert "| Model | Pierwsze wywołanie [s] | Rozpoznanie [s] | RTF | WER |" in doc
+    for model in vb.DEFAULT_MODELS:
+        assert re.search(rf"^\| {model} \| [\d.]+ \| [\d.]+ \|", doc, re.MULTILINE), model
+
+
+def test_doc_has_recommendation() -> None:
+    doc = _doc()
+    assert re.search(r"^## Rekomendacja", doc, re.MULTILINE)
+    assert "JARVIS_STT_MODEL" in doc
