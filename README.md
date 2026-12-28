@@ -81,6 +81,7 @@ cp .env.example .env
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
 | `FRIDAY_WORKDIR` | repo, w którym pracuje Friday | katalog repo Jarvisa |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
+| `JARVIS_CHAT_MODEL` | model Claude do rozmowy (nie dla Fridaya): alias, np. `haiku` (zalecany, szybki), albo pełna nazwa; opis w `.env.example` | domyślny model SDK |
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |

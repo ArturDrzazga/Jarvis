@@ -136,9 +136,15 @@ def load_system_prompt(private_dir: Path) -> str:
 
 
 def build_options(
-    system_prompt: str, server: McpSdkServerConfig, resume: str | None = None
+    system_prompt: str,
+    server: McpSdkServerConfig,
+    resume: str | None = None,
+    model: str | None = None,
 ) -> ClaudeAgentOptions:
-    """Opcje sesji: tylko narzędzia Jarvisa i wyszukiwanie, bez ustawień z dysku."""
+    """Opcje sesji: tylko narzędzia Jarvisa i wyszukiwanie, bez ustawień z dysku.
+
+    `model` to alias albo pełna nazwa; `None` oznacza domyślny model SDK.
+    """
     return ClaudeAgentOptions(
         system_prompt=system_prompt,
         tools=list(BUILTIN_TOOLS),
@@ -149,6 +155,7 @@ def build_options(
         permission_mode="dontAsk",
         setting_sources=[],
         resume=resume,
+        model=model,
     )
 
 
@@ -157,6 +164,7 @@ class ConversationEngine:
 
     Każde wywołanie modelu trafia do licznika `usage`. Błąd limitu lub sieci
     nie przerywa działania: `chat` zwraca wtedy komunikat po polsku.
+    `model` dotyczy tylko rozmowy (`JARVIS_CHAT_MODEL`); `None` to domyślny model SDK.
     `query_fn` domyślnie to `claude_agent_sdk.query` (w testach można podać atrapę).
     """
 
@@ -166,15 +174,17 @@ class ConversationEngine:
         private_dir: Path,
         usage: UsageLog,
         query_fn: QueryFn = query,
+        model: str | None = None,
     ) -> None:
         self.system_prompt = load_system_prompt(private_dir)
         self.server = create_sdk_mcp_server(name=SERVER_NAME, tools=build_tools(store))
         self.usage = usage
+        self.model = model
         self._query = query_fn
 
     def options(self, session_id: str | None = None) -> ClaudeAgentOptions:
         """Opcje dla nowej rozmowy albo kontynuacji sesji `session_id`."""
-        return build_options(self.system_prompt, self.server, resume=session_id)
+        return build_options(self.system_prompt, self.server, resume=session_id, model=self.model)
 
     async def chat(self, message: str, session_id: str | None = None) -> Reply:
         """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę.

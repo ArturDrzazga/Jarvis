@@ -23,6 +23,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR
     assert settings.log_level == "INFO"
+    assert settings.chat_model is None
     assert settings.stt_model == "small"
     assert settings.stt_device == "cpu"
     assert settings.vad_silence_ms == 800
@@ -39,6 +40,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_LOCAL_TOKEN="sekret",
         FRIDAY_WORKDIR=str(tmp_path / "work"),
         JARVIS_LOG_LEVEL="debug",
+        JARVIS_CHAT_MODEL="haiku",
         JARVIS_STT_MODEL="medium",
         JARVIS_STT_DEVICE="CUDA",
         JARVIS_VAD_SILENCE_MS="1200",
@@ -51,6 +53,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.local_token == "sekret"
     assert settings.friday_workdir == tmp_path / "work"
     assert settings.log_level == "DEBUG"
+    assert settings.chat_model == "haiku"
     assert settings.stt_model == "medium"
     assert settings.stt_device == "cuda"
     assert settings.vad_silence_ms == 1200
@@ -68,6 +71,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         JARVIS_PORT="",
         JARVIS_LOCAL_TOKEN="",
         FRIDAY_WORKDIR="",
+        JARVIS_CHAT_MODEL="",
         JARVIS_STT_MODEL="",
         JARVIS_STT_DEVICE="",
         JARVIS_VAD_SILENCE_MS="",
@@ -78,6 +82,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
     assert settings.wake_threshold == 0.5
     assert settings.stt_model == "small"
     assert settings.stt_device == "cpu"
+    assert settings.chat_model is None
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR
 
@@ -147,6 +152,7 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_LOCAL_TOKEN",
         "FRIDAY_WORKDIR",
         "JARVIS_LOG_LEVEL",
+        "JARVIS_CHAT_MODEL",
         "JARVIS_STT_MODEL",
         "JARVIS_STT_DEVICE",
         "JARVIS_VAD_SILENCE_MS",

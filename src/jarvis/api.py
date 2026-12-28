@@ -188,7 +188,7 @@ def build_app(settings: Settings) -> FastAPI:
         raise SystemExit(MISSING_TOKEN_TEXT)
     store = TaskStore(settings.vault_dir)
     usage = UsageLog(settings.log_dir)
-    engine = ConversationEngine(store, settings.private_dir, usage)
+    engine = ConversationEngine(store, settings.private_dir, usage, model=settings.chat_model)
     reviewer = Reviewer(usage, settings.friday_workdir, settings.private_dir)
     runner = FridayRunner(
         store, usage, settings.friday_workdir, settings.private_dir, reviewer=reviewer

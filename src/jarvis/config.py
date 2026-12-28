@@ -43,6 +43,7 @@ class Settings:
     local_token: str | None
     friday_workdir: Path
     log_level: str
+    chat_model: str | None
     stt_model: str
     stt_device: str
     vad_silence_ms: int
@@ -74,6 +75,7 @@ def load_settings(
         local_token=values.get("JARVIS_LOCAL_TOKEN") or None,
         friday_workdir=_path(values.get("FRIDAY_WORKDIR") or str(REPO_DIR)),
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
+        chat_model=values.get("JARVIS_CHAT_MODEL") or None,
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),

@@ -37,12 +37,13 @@ class FakeQuery:
             yield message
 
 
-def make_engine(tmp_path: Path, fake: FakeQuery) -> ConversationEngine:
+def make_engine(tmp_path: Path, fake: FakeQuery, model: str | None = None) -> ConversationEngine:
     return ConversationEngine(
         TaskStore(tmp_path / "vault"),
         tmp_path / "private",
         UsageLog(tmp_path / "logs"),
         query_fn=fake,
+        model=model,
     )
 
 
@@ -110,6 +111,18 @@ def test_system_prompt_passed_to_sdk(tmp_path: Path) -> None:
     fake = FakeQuery()
     asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
     assert fake.calls[0][1].system_prompt == "Prompt."
+
+
+def test_model_passed_to_sdk_in_new_and_resumed_conversation(tmp_path: Path) -> None:
+    fake = FakeQuery()
+    engine = make_engine(tmp_path, fake, model="haiku")
+    first = asyncio.run(engine.chat("Cześć"))
+    asyncio.run(engine.chat("A dalej?", session_id=first.session_id))
+    assert [options.model for _, options in fake.calls] == ["haiku", "haiku"]
+
+
+def test_default_sdk_model_when_not_configured(tmp_path: Path) -> None:
+    assert make_engine(tmp_path, FakeQuery()).options().model is None
 
 
 def test_new_conversation_returns_session_id(tmp_path: Path) -> None:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
@@ -301,6 +303,42 @@ def test_build_app_with_token(tmp_path: Path) -> None:
     assert client.get("/health").status_code == 200
     assert client.get("/tasks", headers=AUTH).json() == []
     assert client.get("/tasks").status_code == 401
+
+
+def test_chat_model_reaches_only_conversation_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    built: list[Any] = []
+    monkeypatch.setattr(api, "create_app", lambda *args: built.extend(args))
+    build_app(
+        load_settings(
+            {
+                "JARVIS_VAULT_DIR": str(tmp_path / "vault"),
+                "JARVIS_LOG_DIR": str(tmp_path / "logs"),
+                "JARVIS_PRIVATE_DIR": str(tmp_path / "private"),
+                "FRIDAY_WORKDIR": str(tmp_path / "repo"),
+                "JARVIS_LOCAL_TOKEN": TOKEN,
+                "JARVIS_CHAT_MODEL": "haiku",
+            },
+            env_file=None,
+        )
+    )
+    engine, runner, store = built[:3]
+    models: dict[str, set[str | None]] = {"friday": set(), "reviewer": set()}
+
+    def recording(name: str) -> Any:
+        def fake(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[object]:
+            models[name].add(options.model)
+            return friday_query(prompt=prompt, options=options)
+
+        return fake
+
+    runner._query = recording("friday")
+    runner.reviewer._query = recording("reviewer")
+    asyncio.run(runner.run(store.create("Zadanie").id))  # brak werdyktu → bez commita
+
+    assert engine.options().model == "haiku"
+    assert models == {"friday": {None}, "reviewer": {None}}
 
 
 def test_serve_checks_api_key_first(monkeypatch: pytest.MonkeyPatch) -> None:
