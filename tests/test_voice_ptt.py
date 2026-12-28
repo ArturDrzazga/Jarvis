@@ -244,7 +244,8 @@ SECOND = b"\x01\x00" * SAMPLE_RATE
 class FakeDetector:
     """Detektor kierowany listą stanów: jeden stan na każdy blok."""
 
-    def __init__(self, states: list[VadState]) -> None:
+    def __init__(self, states: list[VadState], speech_ms: int = 0) -> None:
+        self.speech_ms = speech_ms
         self._states = iter(states)
         self.state = VadState.WAITING
         self.fed: list[bytes] = []
@@ -313,6 +314,34 @@ def test_vad_endless_noise_ends_at_recording_limit() -> None:
     assert len(detector.fed) == limit
     assert "stt" in flow.kinds()  # nagranie nie przepada
     assert flow.recorder.calls == ["start", "stop"]
+
+
+W, SPEAK, END = VadState.WAITING, VadState.SPEAKING, VadState.ENDED
+
+
+def test_record_skips_short_fragment_and_trims_leading_audio() -> None:
+    audio = Audio(b"".join(bytes([i, 0]) * SAMPLE_RATE for i in range(8)), SAMPLE_RATE)
+    noise = FakeDetector([W, SPEAK, END], speech_ms=399)
+    speech = FakeDetector([W, W, SPEAK, END], speech_ms=400)
+    loop = vad_loop(Flow([], [audio], []), 8, noise, speech)
+    recorded = loop.record(wait_s=60, min_speech_ms=400)
+    # Mowa zaczyna się w 5. sekundzie; zostaje sekunda sprzed niej.
+    assert recorded.pcm == audio.pcm[4 * ptt.BYTES_PER_S :]
+
+
+def test_record_short_fragments_do_not_extend_waiting() -> None:
+    noises = [FakeDetector([SPEAK, END], speech_ms=100) for _ in range(9)]
+    flow = Flow([], [SPEECH], [])
+    recorded = vad_loop(flow, 18, *noises).record(wait_s=6, min_speech_ms=400)
+    assert recorded.pcm == b""
+    assert [len(d.fed) for d in noises] == [2, 2, 2, 0, 0, 0, 0, 0, 0]
+
+
+def test_recording_limit_counts_from_speech_start() -> None:
+    wait, limit = 200, int(ptt.MAX_RECORDING_S)
+    detector = FakeDetector([W] * wait + [SPEAK] * (limit + 5))
+    vad_loop(Flow([], [SPEECH], []), wait + limit + 5, detector).record(wait_s=300)
+    assert len(detector.fed) == wait + limit
 
 
 def test_vad_stalled_microphone_raises_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:

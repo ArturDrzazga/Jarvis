@@ -75,6 +75,13 @@ def test_unsure_frame_keeps_state() -> None:
     ]
 
 
+def test_speech_ms_counts_speech_without_pauses() -> None:
+    machine = EndOfSpeech(silence_ms=2 * FRAME_MS)
+    run(machine, SILENCE, SPEECH, UNSURE, SILENCE, SPEECH, SILENCE, SILENCE, SILENCE)
+    assert machine.state is VadState.ENDED
+    assert machine.speech_ms == 3 * FRAME_MS
+
+
 def test_ended_is_final() -> None:
     machine = EndOfSpeech(silence_ms=0)
     assert run(machine, SPEECH, SILENCE, SPEECH)[1:] == [VadState.ENDED, VadState.ENDED]

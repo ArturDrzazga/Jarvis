@@ -37,6 +37,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.vad_silence_ms == 800
     assert settings.wake_threshold == 0.5
     assert settings.session_idle_min == 30
+    assert settings.awake_timeout_s == 60
 
 
 def test_overrides(tmp_path: Path) -> None:
@@ -56,6 +57,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_VAD_SILENCE_MS="1200",
         JARVIS_WAKE_THRESHOLD="0.7",
         JARVIS_SESSION_IDLE_MIN="45",
+        JARVIS_AWAKE_TIMEOUT_S="90",
     )
     assert settings.private_dir == tmp_path / "priv"
     assert settings.log_dir == tmp_path / "logs"
@@ -71,6 +73,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.vad_silence_ms == 1200
     assert settings.wake_threshold == 0.7
     assert settings.session_idle_min == 45
+    assert settings.awake_timeout_s == 90
 
 
 def test_relative_paths_resolve_from_repo(tmp_path: Path) -> None:
@@ -176,6 +179,7 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_VAD_SILENCE_MS",
         "JARVIS_WAKE_THRESHOLD",
         "JARVIS_SESSION_IDLE_MIN",
+        "JARVIS_AWAKE_TIMEOUT_S",
     ):
         assert f"\n{name}=" in text
 
@@ -184,6 +188,12 @@ def test_env_example_lists_every_variable() -> None:
 def test_invalid_vad_silence_rejected(tmp_path: Path, silence: str) -> None:
     with pytest.raises(ConfigError, match="JARVIS_VAD_SILENCE_MS"):
         _load(tmp_path, JARVIS_VAD_SILENCE_MS=silence)
+
+
+@pytest.mark.parametrize("timeout", ["abc", "0", "-5", "1.5"])
+def test_invalid_awake_timeout_rejected(tmp_path: Path, timeout: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_AWAKE_TIMEOUT_S"):
+        _load(tmp_path, JARVIS_AWAKE_TIMEOUT_S=timeout)
 
 
 @pytest.mark.parametrize("threshold", ["abc", "0", "1", "-0.5", "1.5", "nan"])

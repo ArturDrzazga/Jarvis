@@ -25,6 +25,7 @@ DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_VAD_SILENCE_MS = 800
 DEFAULT_WAKE_THRESHOLD = 0.5
+DEFAULT_AWAKE_TIMEOUT_S = 60
 DEFAULT_SESSION_IDLE_MIN = 30
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 
@@ -51,6 +52,7 @@ class Settings:
     stt_device: str
     vad_silence_ms: int
     wake_threshold: float
+    awake_timeout_s: int
     session_idle_min: int
 
 
@@ -85,6 +87,7 @@ def load_settings(
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
+        awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
     )
 
@@ -174,6 +177,19 @@ def _wake_threshold(raw: str | None) -> float:
     if not 0 < threshold < 1:
         raise ConfigError(f"JARVIS_WAKE_THRESHOLD={raw} musi być między 0 a 1.")
     return threshold
+
+
+def _awake_timeout_s(raw: str | None) -> int:
+    """Sparsuj czas czuwania bez wypowiedzi w `voice --wake` (dodatnia liczba sekund)."""
+    if not raw:
+        return DEFAULT_AWAKE_TIMEOUT_S
+    try:
+        timeout_s = int(raw)
+    except ValueError:
+        raise ConfigError(f"JARVIS_AWAKE_TIMEOUT_S={raw!r} nie jest liczbą całkowitą.") from None
+    if timeout_s <= 0:
+        raise ConfigError(f"JARVIS_AWAKE_TIMEOUT_S={timeout_s} musi być większe od zera.")
+    return timeout_s
 
 
 def _session_idle_min(raw: str | None) -> int:

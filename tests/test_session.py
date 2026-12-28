@@ -13,7 +13,7 @@ from jarvis import cli
 from jarvis.client import JarvisClient, TransientError
 from jarvis.session import SessionIdle
 from jarvis.voice import ptt
-from jarvis.voice.handsfree import HandsFreeLoop
+from jarvis.voice.handsfree import HandsFreeLoop, HandsFreeState
 from jarvis.voice.stt import SAMPLE_RATE
 from jarvis.voice.tts import Audio
 
@@ -126,13 +126,15 @@ def test_pause_is_checked_after_recording() -> None:
 
 
 def hands_free_turn(loop: HandsFreeLoop) -> None:
-    for _ in range(5):
-        loop.step()
+    """Jedna tura do końca wypowiedzi Jarvisa (pierwsza zaczyna się od wake worda)."""
+    while loop.step() is not HandsFreeState.SPEAKING:
+        pass
+    loop.step()
 
 
 def test_wake_mode_starts_new_session_after_pause() -> None:
     clock, service = Clock(), Service("s1", "s1", TransientError("x"), "s2", "s2")
-    loop = HandsFreeLoop(voice_loop(service, clock), lambda: None, lambda: None)
+    loop = HandsFreeLoop(voice_loop(service, clock), lambda: None, lambda: None, lambda: None)
     for pause_s in (0, 60, LIMIT_S, 1, 1):  # trzecia tura po przerwie kończy się błędem usługi
         clock.now += pause_s
         hands_free_turn(loop)

@@ -45,6 +45,7 @@ class EndOfSpeech:
     def __init__(self, silence_ms: int = DEFAULT_VAD_SILENCE_MS) -> None:
         self._silence_ms = silence_ms
         self._quiet_ms = 0
+        self.speech_ms = 0  # łączny czas mowy, bez pauz
         self.state = VadState.WAITING
 
     def update(self, probability: float) -> VadState:
@@ -56,6 +57,8 @@ class EndOfSpeech:
             self._quiet_ms = 0
         elif self.state is VadState.SPEAKING and probability < SILENCE_THRESHOLD:
             self.state = VadState.PAUSE
+        if self.state is VadState.SPEAKING:
+            self.speech_ms += FRAME_MS
         if self.state is VadState.PAUSE:
             self._quiet_ms += FRAME_MS
             if self._quiet_ms > self._silence_ms:
@@ -115,6 +118,11 @@ class SpeechEndDetector:
     def state(self) -> VadState:
         """Bieżący stan nagrania."""
         return self._machine.state
+
+    @property
+    def speech_ms(self) -> int:
+        """Ile dotąd było mowy (bez pauz), w milisekundach."""
+        return self._machine.speech_ms
 
     def feed(self, pcm: bytes) -> bool:
         """Dołóż blok próbek; `True`, gdy nagranie należy zakończyć."""

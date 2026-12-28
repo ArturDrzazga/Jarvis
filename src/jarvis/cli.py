@@ -226,12 +226,15 @@ def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
     """Tryb `--wake`: detektor „hey Jarvis” i sygnał wokół pętli głosowej z VAD."""
     from jarvis.voice import handsfree, ptt, tts, wake
 
-    detector = wake.WakeWordDetector(load_settings().wake_threshold)
+    settings = load_settings()
+    detector = wake.WakeWordDetector(settings.wake_threshold)
     listener = ptt.SoundDeviceRecorder(keep_audio=False)
     return handsfree.HandsFreeLoop(
         voice=build_voice_loop(client, vad=True),
         wait_for_wake=lambda: wake.wait_for_wake_word(listener, detector),
         signal=lambda: tts.play_sounddevice(handsfree.signal_tone()),
+        sleep_signal=lambda: tts.play_sounddevice(handsfree.signal_tone(handsfree.SLEEP_SIGNAL_HZ)),
+        awake_timeout_s=settings.awake_timeout_s,
     )
 
 

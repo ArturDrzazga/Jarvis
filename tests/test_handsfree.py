@@ -17,7 +17,7 @@ from jarvis.voice import handsfree, ptt, stt, tts, vad, wake
 from jarvis.voice.handsfree import HandsFreeLoop, HandsFreeState, signal_tone
 from jarvis.voice.stt import SAMPLE_RATE
 from jarvis.voice.tts import Audio, TtsError
-from jarvis.voice.vad import VadState
+from jarvis.voice.vad import FRAME_BYTES, FRAME_MS, SpeechEndDetector, VadState
 from jarvis.voice.wake import WakeWordError
 
 SPEECH = Audio(b"\x01\x00" * 160, SAMPLE_RATE)
@@ -25,14 +25,31 @@ REPLY = {"session_id": "s1", "text": "Hej.", "outcome": "ok"}
 S = HandsFreeState
 
 
-class World:
-    """Atrapy audio i usługi ze wspólnym dziennikiem zdarzeń; po `wakes` wezwaniach Ctrl+C."""
+class FakeDetector:
+    """Blok z dźwiękiem to cała wypowiedź, blok zer to cisza."""
 
-    def __init__(self, texts: list[str], wakes: int = 1) -> None:
+    speech_ms = 1000
+    state = VadState.WAITING
+
+    def feed(self, pcm: bytes) -> bool:
+        if any(pcm):
+            self.state = VadState.ENDED
+        return self.state is VadState.ENDED
+
+
+class World:
+    """Atrapy audio i usługi ze wspólnym dziennikiem zdarzeń; po `wakes` wezwaniach Ctrl+C.
+
+    `texts` to kolejne wypowiedzi; `None` i koniec listy oznaczają ciszę aż do zaśnięcia.
+    """
+
+    def __init__(self, texts: list[str | None], wakes: int = 1) -> None:
         self.events: list[str] = []
         self.output: list[str] = []
         self.sessions: list[str | None] = []
-        self._texts: Iterator[str] = iter(texts)
+        self.now = 0.0
+        self._texts: Iterator[str | None] = iter(texts)
+        self._text = ""
         self._wakes = wakes
 
     def wait_for_wake(self) -> None:
@@ -44,9 +61,17 @@ class World:
     def signal(self) -> None:
         self.events.append("signal")
 
+    def sleep_signal(self) -> None:
+        self.events.append("sleep")
+
     def start(self, on_block: Any = None) -> None:
         self.events.append("mic on")
-        on_block(SPEECH.pcm)
+        text = next(self._texts, None)
+        if text is None:
+            on_block(bytes(60 * ptt.BYTES_PER_S))
+        else:
+            self._text = text
+            on_block(SPEECH.pcm)
 
     def stop(self) -> Audio:
         self.events.append("mic off")
@@ -54,7 +79,7 @@ class World:
 
     def transcribe(self, audio: Audio) -> str:
         self.events.append("stt")
-        return next(self._texts)
+        return self._text
 
     def chat(self, message: str, session_id: str | None) -> dict[str, Any]:
         self.events.append("chat")
@@ -72,25 +97,33 @@ class World:
             "recorder": self,
             "prompt": no_keyboard,
             "echo": self.output.append,
-            "new_detector": lambda: SimpleNamespace(state=VadState.ENDED, feed=lambda pcm: True),
+            "new_detector": FakeDetector,
         }
         signal = overrides.pop("signal", self.signal)
+        sleep_signal = overrides.pop("sleep_signal", self.sleep_signal)
         deps.update(overrides)
-        return HandsFreeLoop(ptt.VoiceLoop(**deps), self.wait_for_wake, signal)
+        return HandsFreeLoop(
+            ptt.VoiceLoop(**deps),
+            self.wait_for_wake,
+            signal,
+            sleep_signal,
+            clock=lambda: self.now,
+        )
 
 
 def no_keyboard(text: str) -> str:
     raise AssertionError("tryb --wake nie używa klawiatury")
 
 
-TURN = ["wake", "signal", "mic on", "mic off", "stt", "chat", "speak"]
+TURN = ["mic on", "mic off", "stt", "chat", "speak"]
+SILENCE = ["mic on", "mic off", "sleep"]
 
 
 def test_states_of_full_turn() -> None:
     loop = World(["cześć"]).loop()
     assert loop.state is S.LISTENING
     states = [loop.step() for _ in range(5)]
-    assert states == [S.SIGNAL, S.RECORDING, S.THINKING, S.SPEAKING, S.LISTENING]
+    assert states == [S.SIGNAL, S.RECORDING, S.THINKING, S.SPEAKING, S.RECORDING]
 
 
 def test_each_state_does_only_its_step() -> None:
@@ -104,20 +137,127 @@ def test_each_state_does_only_its_step() -> None:
     assert done == [["wake"], ["signal"], ["mic on", "mic off"], ["stt", "chat"], ["speak"]]
 
 
-def test_run_returns_to_listening_and_keeps_session() -> None:
-    world = World(["raz", "dwa"], wakes=2)
+def test_next_utterance_after_reply_needs_no_wake_word() -> None:
+    world = World(["raz", "dwa", "trzy"])
+    with pytest.raises(KeyboardInterrupt):
+        world.loop().run()
+    assert world.events == ["wake", "signal", *TURN, *TURN, *TURN, *SILENCE, "wake"]
+    assert world.sessions == [None, "s1", "s1"]
+
+
+def test_silence_puts_to_sleep_and_session_survives() -> None:
+    world = World(["raz", None, "dwa"], wakes=2)
     loop = world.loop()
     with pytest.raises(KeyboardInterrupt):
         loop.run()
-    assert world.events == [*TURN, *TURN, "wake"]
+    awake = ["wake", "signal", *TURN, *SILENCE]
+    assert world.events == [*awake, *awake, "wake"]
     assert world.sessions == [None, "s1"]
     assert world.output[:2] == [handsfree.WAKE_INTRO_TEXT, handsfree.LISTENING_TEXT]
 
 
-def test_nothing_heard_returns_to_listening_without_service() -> None:
+@pytest.mark.parametrize("command", ["śpij", "Śpij.", "ŚPIJ!", "Jarvis, śpij", "Dżarwis, spij…"])
+def test_sleep_command_is_answered_locally(command: str) -> None:
+    spoken: list[str] = []
+    world = World(["raz", command, "dwa"], wakes=2)
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(speak=spoken.append).run()
+    assert spoken == ["Hej.", handsfree.SLEEP_REPLY_TEXT, "Hej."]
+    assert world.events.count("chat") == 2
+    assert world.sessions == [None, "s1"]  # po śnie ta sama rozmowa
+    after_command = world.events[world.events.index("chat") + 1 :]
+    assert after_command[:5] == ["mic on", "mic off", "stt", "sleep", "wake"]
+
+
+@pytest.mark.parametrize("text", ["Nie śpij", "śpij dobrze", "Jarvis", "Czy Friday śpi?", ""])
+def test_other_texts_are_not_sleep_command(text: str) -> None:
+    assert not handsfree.is_sleep_command(text)
+
+
+def awake_loop(world: World, **overrides: Any) -> HandsFreeLoop:
+    """Pętla tuż po wybudzeniu, z zapisem limitów czekania na mowę w `world.waits`."""
+    loop = world.loop(**overrides)
+    waits: list[float] = []
+    record = loop.voice.record
+
+    def spy(wait_s: float, min_speech_ms: int) -> Audio:
+        waits.append(wait_s)
+        return record(wait_s, min_speech_ms)
+
+    loop.voice.record = spy  # type: ignore[method-assign]
+    world.waits = waits  # type: ignore[attr-defined]
+    loop.step()
+    assert loop.step() is S.RECORDING
+    return loop
+
+
+def test_empty_text_does_not_extend_awake_time() -> None:
+    world = World(["", "", "cześć"])
+    loop = awake_loop(world)
+    world.now = 25
+    assert [loop.step(), loop.step()] == [S.THINKING, S.RECORDING]
+    world.now = 59
+    assert [loop.step(), loop.step()] == [S.THINKING, S.RECORDING]
+    assert world.waits == [35, 1]  # type: ignore[attr-defined]
+    world.now = 60
+    assert [loop.step(), loop.step()] == [S.SLEEP, S.LISTENING]
+    assert "chat" not in world.events
+
+
+def test_awake_time_restarts_after_reply_is_spoken() -> None:
+    world = World(["cześć"])
+
+    def slow_speech(text: str) -> None:
+        world.now += 100
+
+    loop = awake_loop(world, speak=slow_speech)
+    world.now = 50
+    assert [loop.step() for _ in range(3)] == [S.THINKING, S.SPEAKING, S.RECORDING]
+    loop.step()
+    assert world.waits == [10, 60]  # type: ignore[attr-defined]
+
+
+def test_short_noise_is_ignored_without_extending_awake_time() -> None:
+    """Prawdziwy detektor: krótkie trzaski co sekundę przez minutę kończą się snem."""
+
+    def sound(ms: int) -> bytes:
+        return b"\x01\x00" * (FRAME_BYTES // 2) * (ms // FRAME_MS)
+
+    blocks = 0
+
+    class NoisyRoom(World):
+        def start(self, on_block: Any = None) -> None:
+            nonlocal blocks
+            self.events.append("mic on")
+            for _ in range(60):
+                for block in (sound(handsfree.MIN_SPEECH_MS - 1), bytes(FRAME_BYTES * 30)):
+                    on_block(block)
+                    blocks += 1
+
+    world = NoisyRoom([])
+    loop = awake_loop(
+        world,
+        new_detector=lambda: SpeechEndDetector(800, model=lambda frame: float(frame.any())),
+    )
+    assert [loop.step(), loop.step()] == [S.SLEEP, S.LISTENING]
+    assert blocks == 120
+    assert world.events == ["wake", "signal", "mic on", "mic off", "sleep"]
+
+
+def test_sleep_signal_failure_still_sleeps() -> None:
+    def broken() -> None:
+        raise TtsError("brak wyjścia")
+
+    world = World([])
+    loop = awake_loop(world, sleep_signal=broken)
+    assert [loop.step(), loop.step()] == [S.SLEEP, S.LISTENING]
+    assert "brak wyjścia" in world.output
+
+
+def test_nothing_heard_keeps_listening_without_service() -> None:
     world = World([""])
     loop = world.loop()
-    assert [loop.step() for _ in range(4)][-1] is S.LISTENING
+    assert [loop.step() for _ in range(4)][-1] is S.RECORDING
     assert "chat" not in world.events
     assert "speak" not in world.events
     assert ptt.NOTHING_HEARD_TEXT in world.output
@@ -134,13 +274,13 @@ def test_signal_failure_still_records() -> None:
     assert "brak wyjścia" in world.output
 
 
-def test_speech_failure_returns_to_listening() -> None:
+def test_speech_failure_keeps_conversation() -> None:
     def broken(text: str) -> None:
         raise TtsError("brak wyjścia")
 
     world = World(["cześć"])
     loop = world.loop(speak=broken)
-    assert [loop.step() for _ in range(5)][-1] is S.LISTENING
+    assert [loop.step() for _ in range(5)][-1] is S.RECORDING
     assert "brak wyjścia" in world.output
 
 
@@ -164,12 +304,12 @@ class FlakyChat:
         raise TransientError("usługa milczy")
 
 
-def test_one_service_error_is_spoken_and_returns_to_listening() -> None:
+def test_one_service_error_is_spoken_and_keeps_conversation() -> None:
     spoken: list[str] = []
     world = World(["cześć"])
     loop = world.loop(chat=FlakyChat(False), speak=spoken.append)
     states = [loop.step() for _ in range(5)]
-    assert states == [S.SIGNAL, S.RECORDING, S.THINKING, S.SPEAKING, S.LISTENING]
+    assert states == [S.SIGNAL, S.RECORDING, S.THINKING, S.SPEAKING, S.RECORDING]
     assert spoken == [handsfree.SERVICE_ERROR_TEXT]
     assert "usługa milczy" in world.output
 
@@ -178,12 +318,12 @@ def test_three_service_errors_in_a_row_end_loop() -> None:
     world = World(["a", "b", "c"], wakes=9)
     with pytest.raises(TransientError, match="usługa milczy"):
         world.loop(chat=FlakyChat(False, False, False)).run()
-    assert world.events.count("wake") == 3
+    assert world.events.count("stt") == 3
     assert world.events.count("speak") == 2  # po trzecim błędzie nie ma już zachęty do próby
 
 
 def test_reply_resets_service_error_count() -> None:
-    world = World(["a", "b", "c", "d", "e"], wakes=5)
+    world = World(["a", "b", "c", "d", "e"])
     with pytest.raises(KeyboardInterrupt):  # 2 błędy, odpowiedź, 2 błędy: tryb działa dalej
         world.loop(chat=FlakyChat(False, False, True, False, False)).run()
     assert world.events.count("speak") == 5
@@ -193,11 +333,11 @@ def test_silence_does_not_reset_service_error_count() -> None:
     world = World(["a", "b", "", "c"], wakes=9)
     with pytest.raises(TransientError):
         world.loop(chat=FlakyChat(False, False, False)).run()
-    assert world.events.count("wake") == 4
+    assert world.events.count("stt") == 4
 
 
 def test_session_survives_service_error() -> None:
-    world = World(["a", "b", "c"], wakes=3)
+    world = World(["a", "b", "c"])
     flaky = FlakyChat(True, False, True)
 
     def chat(message: str, session_id: str | None) -> dict[str, Any]:
@@ -217,6 +357,16 @@ def test_signal_tone_is_short_and_audible() -> None:
     assert abs(int(samples[0])) < 100 and abs(int(samples[-1])) < 500
 
 
+def test_sleep_tone_differs_from_wake_tone() -> None:
+    def pitch(tone: Audio) -> float:
+        spectrum = np.abs(np.fft.rfft(np.frombuffer(tone.pcm, dtype=np.int16)))
+        return float(spectrum.argmax() / tone.duration_s)
+
+    assert pitch(signal_tone()) == pytest.approx(handsfree.SIGNAL_HZ, abs=10)
+    sleep_tone = signal_tone(handsfree.SLEEP_SIGNAL_HZ)
+    assert pitch(sleep_tone) == pytest.approx(handsfree.SLEEP_SIGNAL_HZ, abs=10)
+
+
 # --- komenda i składanie zależności ---
 
 
@@ -232,7 +382,7 @@ def test_wake_flag_runs_hands_free_loop(monkeypatch: pytest.MonkeyPatch) -> None
     result = CliRunner().invoke(cli.app, ["voice", "--wake"])
     assert result.exit_code == 0, result.output  # Ctrl+C kończy bez błędu
     assert "Jarvis: Hej." in result.output
-    assert world.events[-2:] == ["speak", "wake"]
+    assert world.events[-5:] == ["speak", *SILENCE, "wake"]
 
 
 def test_wake_command_exits_with_1_after_three_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,7 +440,7 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
         thresholds.append(threshold)
         return SimpleNamespace(feed=lambda pcm: True)
 
-    settings = SimpleNamespace(vad_silence_ms=800, wake_threshold=0.7)
+    settings = SimpleNamespace(vad_silence_ms=800, wake_threshold=0.7, awake_timeout_s=45)
     fake_stt = SimpleNamespace(transcribe=lambda audio: "cześć")
     fake_tts = SimpleNamespace(synthesize=lambda text: SPEECH)
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
@@ -299,14 +449,16 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(
         vad,
         "SpeechEndDetector",
-        lambda ms: SimpleNamespace(state=VadState.ENDED, feed=lambda pcm: True),
+        lambda ms: FakeDetector(),
     )
     monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: fake_stt)
     monkeypatch.setattr(tts, "Tts", lambda: fake_tts)
     monkeypatch.setattr(tts, "play_sounddevice", lambda audio: played_with.append(len(open_mics)))
 
+    loop = cli.build_hands_free_loop(make_client())
     with pytest.raises(KeyboardInterrupt):
-        cli.build_hands_free_loop(make_client()).run()
+        loop.run()
     assert played_with == [0, 0]  # sygnał i odpowiedź
+    assert loop.awake_timeout_s == 45
     assert thresholds == [0.7]
     assert sorted(keep) == [False, True]  # nasłuch nie zbiera nagrania

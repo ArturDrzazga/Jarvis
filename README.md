@@ -89,6 +89,7 @@ cp .env.example .env
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
+| `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli) i `voice` zaczynają nową rozmowę | `30` |
 
 Ścieżki względne są liczone od katalogu repo. Zmienne środowiska mają pierwszeństwo przed
@@ -165,11 +166,18 @@ uv run jarvis voice --wake                                    # bez klawiatury
 |---|---|---|---|
 | `voice` | Enter | Enter | „koniec” + Enter albo Ctrl+C |
 | `voice --vad` | Enter | cisza po wypowiedzi | „koniec” + Enter albo Ctrl+C |
-| `voice --wake` | „hey Jarvis” | cisza po wypowiedzi | Ctrl+C |
+| `voice --wake` | „hey Jarvis”, a w trakcie rozmowy sama mowa | cisza po wypowiedzi | Ctrl+C |
 
-W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Gdy Jarvis
-mówi, nasłuch jest wstrzymany, więc nie da się mu przerwać głosem.
-Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i wraca do nasłuchu;
+W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Potem rozmowa
+trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mówi, mikrofon jest
+wyłączony, więc nie da się mu przerwać głosem.
+
+Jarvis zasypia (niższy sygnał) i znów czeka na „hey Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
+sekund nic nie powiesz albo gdy powiesz „śpij” lub „Jarvis, śpij”. Po ponownym wybudzeniu
+rozmowa trwa dalej, chyba że minęła przerwa z `JARVIS_SESSION_IDLE_MIN`. Dźwięki krótsze niż
+0,4 s są pomijane, więc bardzo krótkie słowo (np. samo „tak”) może zostać zignorowane.
+
+Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i słucha dalej;
 trzy takie błędy z rzędu kończą tryb.
 
 Markdown z odpowiedzi (pogrubienia, listy, linki) nie jest czytany, a bloki kodu i tabele są

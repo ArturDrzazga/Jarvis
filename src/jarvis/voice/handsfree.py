@@ -1,12 +1,17 @@
-"""Tryb bez klawiatury: nasłuch → wake word → sygnał → nagranie → odpowiedź głosem → nasłuch.
+"""Tryb bez klawiatury: wake word → sygnał → rozmowa (nagranie → odpowiedź głosem)… → sen.
+
+Po wybudzeniu kolejne wypowiedzi nie wymagają wake worda. Jarvis zasypia po dłuższej ciszy
+albo na komendę „śpij”; uśpienie nie zmienia sesji rozmowy.
 
 Mikrofon detektora jest otwarty wyłącznie w stanie `LISTENING`, więc Jarvis nie obudzi się
-od własnego głosu ani od sygnału. Chwilowy błąd usługi wraca do nasłuchu; tryb kończy
+od własnego głosu ani od sygnału. Chwilowy błąd usługi nie przerywa rozmowy; tryb kończy
 dopiero `MAX_SERVICE_ERRORS` takich błędów z rzędu.
 """
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -14,6 +19,7 @@ from enum import Enum
 import numpy as np
 
 from jarvis.client import TransientError
+from jarvis.config import DEFAULT_AWAKE_TIMEOUT_S
 from jarvis.voice.ptt import VoiceLoop
 from jarvis.voice.tts import Audio, TtsError
 
@@ -21,7 +27,12 @@ WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Ctrl+C kończy."
 LISTENING_TEXT = "Czekam na „hey Jarvis”…"
 SERVICE_ERROR_TEXT = "Nie udało się, spróbuj jeszcze raz."
 MAX_SERVICE_ERRORS = 3  # tyle chwilowych błędów usługi z rzędu kończy tryb
+# Także pisownie, które Whisper daje dla tych samych słów („Dżarwis”, „spij”).
+SLEEP_COMMAND = re.compile(r"(?:(?:j|dż)ar[vw]is )?[śs]pij")
+SLEEP_REPLY_TEXT = "Dobrze."
+MIN_SPEECH_MS = 400  # krótszy fragment to szum, a nie wypowiedź
 SIGNAL_HZ = 880
+SLEEP_SIGNAL_HZ = 440  # niżej niż przy wybudzeniu
 SIGNAL_S = 0.15
 SIGNAL_FADE_S = 0.01  # łagodny początek i koniec, bez trzasku
 SIGNAL_VOLUME = 0.3
@@ -36,13 +47,20 @@ class HandsFreeState(Enum):
     RECORDING = "recording"
     THINKING = "thinking"  # STT i odpowiedź usługi
     SPEAKING = "speaking"
+    SLEEP = "sleep"  # sygnał zaśnięcia, potem znów LISTENING
 
 
-def signal_tone() -> Audio:
-    """Krótki sygnał „słucham” odtwarzany po wykryciu wake word."""
-    time = np.arange(int(SIGNAL_S * SIGNAL_SAMPLE_RATE)) / SIGNAL_SAMPLE_RATE
-    envelope = np.clip(np.minimum(time, SIGNAL_S - time) / SIGNAL_FADE_S, 0.0, 1.0)
-    wave = np.sin(2 * np.pi * SIGNAL_HZ * time) * envelope * SIGNAL_VOLUME
+def is_sleep_command(text: str) -> bool:
+    """Czy cała wypowiedź to „śpij” albo „Jarvis, śpij” (wielkość liter i interpunkcja dowolne)."""
+    words = " ".join(re.findall(r"\w+", text.lower()))
+    return SLEEP_COMMAND.fullmatch(words) is not None
+
+
+def signal_tone(frequency: int = SIGNAL_HZ) -> Audio:
+    """Krótki sygnał: domyślnie „słucham”, z `SLEEP_SIGNAL_HZ` „zasypiam”."""
+    t = np.arange(int(SIGNAL_S * SIGNAL_SAMPLE_RATE)) / SIGNAL_SAMPLE_RATE
+    envelope = np.clip(np.minimum(t, SIGNAL_S - t) / SIGNAL_FADE_S, 0.0, 1.0)
+    wave = np.sin(2 * np.pi * frequency * t) * envelope * SIGNAL_VOLUME
     return Audio((wave * 32767).astype(np.int16).tobytes(), SIGNAL_SAMPLE_RATE)
 
 
@@ -50,16 +68,22 @@ def signal_tone() -> Audio:
 class HandsFreeLoop:
     """Maszyna stanów trybu `--wake`; kroki tury (nagranie, usługa, głos) wykonuje `voice`.
 
-    `wait_for_wake` blokuje do wykrycia wake word i zamyka po sobie mikrofon.
+    `wait_for_wake` blokuje do wykrycia wake word i zamyka po sobie mikrofon. Czuwanie trwa
+    `awake_timeout_s` od wybudzenia albo od końca ostatniej odpowiedzi.
     """
 
     voice: VoiceLoop
     wait_for_wake: Callable[[], None]
     signal: Callable[[], None]
+    sleep_signal: Callable[[], None]
+    awake_timeout_s: float = DEFAULT_AWAKE_TIMEOUT_S
+    clock: Callable[[], float] = time.monotonic
     session_id: str | None = None
     state: HandsFreeState = field(default=HandsFreeState.LISTENING, init=False)
     _audio: Audio | None = field(default=None, init=False)
     _reply: str = field(default="", init=False)
+    _after_reply: HandsFreeState = field(default=HandsFreeState.RECORDING, init=False)
+    _awake_until: float = field(default=0.0, init=False)  # według `clock`
     _service_errors: int = field(default=0, init=False)  # z rzędu, zeruje je odpowiedź usługi
 
     def run(self) -> None:
@@ -77,14 +101,18 @@ class HandsFreeLoop:
             case HandsFreeState.LISTENING:
                 self.state = self._listen()
             case HandsFreeState.SIGNAL:
-                self.state = self._signal()
+                self._play(self.signal)
+                self.state = self._stay_awake()
             case HandsFreeState.RECORDING:
-                self._audio = self.voice.record()
-                self.state = HandsFreeState.THINKING
+                self.state = self._record()
             case HandsFreeState.THINKING:
                 self.state = self._think()
             case HandsFreeState.SPEAKING:
                 self.voice.say(self._reply)
+                self._stay_awake()
+                self.state = self._after_reply
+            case HandsFreeState.SLEEP:
+                self._play(self.sleep_signal)
                 self.state = HandsFreeState.LISTENING
         return self.state
 
@@ -94,35 +122,57 @@ class HandsFreeLoop:
         self.wait_for_wake()
         return HandsFreeState.SIGNAL
 
-    def _signal(self) -> HandsFreeState:
-        """Daj znak, że można mówić; bez dźwięku zostaje komunikat na ekranie."""
+    def _play(self, signal: Callable[[], None]) -> None:
+        """Odtwórz sygnał; bez dźwięku zostaje komunikat na ekranie."""
         try:
-            self.signal()
+            signal()
         except TtsError as exc:
             self.voice.echo(str(exc))
+
+    def _stay_awake(self) -> HandsFreeState:
+        """Zacznij odliczać czuwanie od nowa i słuchaj wypowiedzi."""
+        self._awake_until = self.clock() + self.awake_timeout_s
         return HandsFreeState.RECORDING
 
+    def _record(self) -> HandsFreeState:
+        """Nagraj wypowiedź; zaśnij, gdy do końca czuwania nikt się nie odezwał."""
+        remaining_s = self._awake_until - self.clock()
+        if remaining_s <= 0:
+            return HandsFreeState.SLEEP
+        audio = self.voice.record(remaining_s, MIN_SPEECH_MS)
+        if not audio.pcm:
+            return HandsFreeState.SLEEP
+        self._audio = audio
+        return HandsFreeState.THINKING
+
     def _think(self) -> HandsFreeState:
-        """Zamień nagranie na odpowiedź; gdy nic nie słychać, wróć do nasłuchu."""
+        """Zamień nagranie na odpowiedź; pusty tekst pomiń, bez przedłużania czuwania."""
         audio, self._audio = self._audio, None
         assert audio is not None  # ustawione w stanie RECORDING
+        text = self.voice.hear(audio)
+        if not text:
+            return HandsFreeState.RECORDING
+        if is_sleep_command(text):
+            return self._say(SLEEP_REPLY_TEXT, then=HandsFreeState.SLEEP)
         self.session_id = self.voice.idle.current(self.session_id)
         try:
-            reply = self.voice.ask(audio, self.session_id)
+            reply = self.voice.answer(text, self.session_id)
         except TransientError as exc:
             return self._service_failed(exc)
-        if reply is None:
-            return HandsFreeState.LISTENING
         self._service_errors = 0
-        self._reply = reply["text"]
         self.session_id = reply.get("session_id") or self.session_id
+        return self._say(reply["text"])
+
+    def _say(self, text: str, then: HandsFreeState = HandsFreeState.RECORDING) -> HandsFreeState:
+        """Zaplanuj wypowiedź i stan po niej."""
+        self._reply = text
+        self._after_reply = then
         return HandsFreeState.SPEAKING
 
     def _service_failed(self, error: TransientError) -> HandsFreeState:
-        """Powiedz o błędzie usługi i wróć do nasłuchu; ostatni dozwolony z rzędu przerywa tryb."""
+        """Powiedz o błędzie usługi i słuchaj dalej; ostatni dozwolony z rzędu przerywa tryb."""
         self._service_errors += 1
         if self._service_errors >= MAX_SERVICE_ERRORS:
             raise error
         self.voice.echo(str(error))
-        self._reply = SERVICE_ERROR_TEXT
-        return HandsFreeState.SPEAKING
+        return self._say(SERVICE_ERROR_TEXT)
