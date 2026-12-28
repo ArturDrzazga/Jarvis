@@ -127,6 +127,7 @@ Enter zaczyna nagranie, drugi Enter je kończy, „koniec” wychodzi.
 ```bash
 uv run jarvis voice                                           # mów do Jarvisa, słuchaj odpowiedzi
 uv run jarvis voice --vad                                     # nagranie kończy się samo po ciszy
+uv run jarvis voice --wake                                    # bez klawiatury: „hey Jarvis”, sygnał, mów
 ```
 
 Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.

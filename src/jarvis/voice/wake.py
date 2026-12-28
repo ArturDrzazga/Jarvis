@@ -76,7 +76,10 @@ class WakeWordDetector:
 
     def _score(self, frame: Samples) -> float:
         """Wynik jedynego wczytanego modelu dla kolejnej ramki."""
-        return float(max(self._model.predict(frame).values()))
+        try:
+            return float(max(self._model.predict(frame).values()))
+        except Exception as exc:  # np. błąd onnxruntime w trakcie nasłuchu
+            raise WakeWordError(f"Błąd wykrywania wake word: {exc}") from None
 
 
 def wait_for_wake_word(recorder: Recorder, detector: WakeWordDetector) -> None:

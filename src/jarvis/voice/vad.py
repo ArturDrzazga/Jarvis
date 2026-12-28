@@ -91,9 +91,12 @@ class SileroModel:
     def __call__(self, frame: Samples) -> float:
         """Prawdopodobieństwo mowy (0–1) w kolejnej ramce nagrania."""
         batch = np.concatenate([self._context, frame])[np.newaxis, :]
-        output, self._h, self._c = self._session.run(
-            None, {"input": batch, "h": self._h, "c": self._c}
-        )
+        try:
+            output, self._h, self._c = self._session.run(
+                None, {"input": batch, "h": self._h, "c": self._c}
+            )
+        except Exception as exc:  # np. błąd onnxruntime w trakcie nagrania
+            raise VadError(f"Błąd wykrywania mowy: {exc}") from None
         self._context = frame[-CONTEXT_SAMPLES:]
         return float(np.asarray(output).reshape(-1)[0])
 

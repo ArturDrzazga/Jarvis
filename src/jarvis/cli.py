@@ -13,6 +13,7 @@ from jarvis.config import DEFAULT_ENV_FILE, ConfigError, load_settings
 from jarvis.guard import ensure_subscription_only
 
 if TYPE_CHECKING:
+    from jarvis.voice.handsfree import HandsFreeLoop
     from jarvis.voice.ptt import VoiceLoop
 
 MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
@@ -153,16 +154,23 @@ def voice(
     vad: Annotated[
         bool, typer.Option("--vad", help="Kończ nagranie samo, gdy zamilkniesz.")
     ] = False,
+    wake: Annotated[
+        bool, typer.Option("--wake", help="Bez klawiatury: czekaj na „hey Jarvis” (zawiera --vad).")
+    ] = False,
 ) -> None:
     """Rozmowa głosowa: Enter zaczyna nagranie, drugi Enter (albo cisza z --vad) je kończy."""
     from jarvis.voice import ptt, stt  # import tu: głos ładuje ciężkie biblioteki
     from jarvis.voice.vad import VadError
+    from jarvis.voice.wake import WakeWordError
 
     client = make_client()
     try:
         client.health()
-        build_voice_loop(client, vad).run()
-    except (ClientError, ptt.MicrophoneError, stt.SttError, VadError) as exc:
+        if wake:
+            build_hands_free_loop(client).run()
+        else:
+            build_voice_loop(client, vad).run()
+    except (ClientError, ptt.MicrophoneError, stt.SttError, VadError, WakeWordError) as exc:
         _fail(exc)
     except KeyboardInterrupt:
         typer.echo("")
@@ -184,6 +192,19 @@ def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
         new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
+    )
+
+
+def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
+    """Tryb `--wake`: detektor „hey Jarvis” i sygnał wokół pętli głosowej z VAD."""
+    from jarvis.voice import handsfree, ptt, tts, wake
+
+    detector = wake.WakeWordDetector(load_settings().wake_threshold)
+    listener = ptt.SoundDeviceRecorder(keep_audio=False)
+    return handsfree.HandsFreeLoop(
+        voice=build_voice_loop(client, vad=True),
+        wait_for_wake=lambda: wake.wait_for_wake_word(listener, detector),
+        signal=lambda: tts.play_sounddevice(handsfree.signal_tone()),
     )
 
 

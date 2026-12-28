@@ -272,6 +272,16 @@ def test_vad_long_speech_is_not_cut_by_waiting_limit() -> None:
     assert "chat" in flow.kinds()
 
 
+def test_vad_endless_noise_ends_at_recording_limit() -> None:
+    limit = int(ptt.MAX_RECORDING_S)
+    detector = FakeDetector([VadState.SPEAKING] * (limit + 5))
+    flow = Flow([""], [SPEECH], ["szum"], [{"session_id": "s", "text": "ok"}])
+    vad_loop(flow, limit + 5, detector).run()
+    assert len(detector.fed) == limit
+    assert "stt" in flow.kinds()  # nagranie nie przepada
+    assert flow.recorder.calls == ["start", "stop"]
+
+
 def test_vad_stalled_microphone_raises_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ptt, "BLOCK_TIMEOUT_S", 0.01)
     flow = Flow([""], [SPEECH], [])

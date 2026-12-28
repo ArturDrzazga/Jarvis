@@ -100,6 +100,16 @@ def test_load_error_has_polish_message() -> None:
         WakeWordDetector(loader=loader)
 
 
+def test_predict_error_has_polish_message() -> None:
+    class BrokenModel:
+        def predict(self, x: Samples) -> dict[str, float]:
+            raise RuntimeError("onnx")
+
+    detector = WakeWordDetector(loader=BrokenModel)
+    with pytest.raises(WakeWordError, match="Błąd wykrywania wake word: onnx"):
+        detector.feed(frames(0))
+
+
 # --- nasłuch ---
 
 

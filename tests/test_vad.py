@@ -154,6 +154,16 @@ def test_silero_load_error_has_polish_message() -> None:
         SileroModel(loader=loader)
 
 
+def test_silero_run_error_has_polish_message() -> None:
+    class BrokenSession:
+        def run(self, *args: Any) -> Any:
+            raise RuntimeError("onnx")
+
+    model = SileroModel(loader=BrokenSession)
+    with pytest.raises(VadError, match="Błąd wykrywania mowy: onnx"):
+        model(np.zeros(FRAME_SAMPLES, dtype=np.float32))
+
+
 @pytest.mark.slow
 def test_real_silero_ends_after_piper_speech_and_silence() -> None:
     if not DEFAULT_MODEL_PATH.is_file():
