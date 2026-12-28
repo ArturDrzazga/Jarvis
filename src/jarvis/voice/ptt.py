@@ -1,5 +1,7 @@
 """Push-to-talk: klawisz start/stop nagrania → STT → `POST /chat` → TTS → odtworzenie.
 
+Z detektorem mowy (`--vad`) nagranie kończy się samo, gdy mówca zamilknie.
+
 Klient bez logiki Jarvisa: rozpoznany tekst idzie do usługi, a jej odpowiedź jest tylko
 wypowiadana. Wszystkie zależności (nagrywanie, STT, usługa, głos) są wstrzykiwane.
 """
@@ -8,10 +10,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from queue import Empty, SimpleQueue
 from typing import Any, Protocol
 
 from jarvis.voice.stt import SAMPLE_RATE
-from jarvis.voice.tts import Audio, TtsError
+from jarvis.voice.tts import SAMPLE_WIDTH, Audio, TtsError
+from jarvis.voice.vad import VadState
 
 EXIT_WORDS = frozenset({"koniec", "exit", "quit", "q"})
 NO_MICROPHONE_TEXT = "Nie znaleziono mikrofonu albo nie można go otworzyć"
@@ -19,6 +23,11 @@ NOTHING_HEARD_TEXT = "Nic nie usłyszałem. Spróbuj jeszcze raz."
 INTRO_TEXT = "Tryb głosowy. Enter zaczyna nagranie, drugi Enter je kończy."
 IDLE_PROMPT = "[Enter] mów, „koniec” kończy: "
 RECORDING_PROMPT = "Nagrywam… [Enter] kończy nagranie. "
+VAD_INTRO_TEXT = "Tryb głosowy. Enter zaczyna nagranie, cisza po wypowiedzi je kończy."
+VAD_RECORDING_TEXT = "Słucham… nagranie skończy się samo, gdy zamilkniesz."
+MICROPHONE_STALLED_TEXT = "Mikrofon przestał przesyłać dźwięk"
+SPEECH_WAIT_S = 10.0  # tyle nagranie czeka na pierwsze słowo
+BLOCK_TIMEOUT_S = 5.0  # tyle najwyżej czeka na kolejny blok z mikrofonu
 
 
 class MicrophoneError(RuntimeError):
@@ -26,10 +35,18 @@ class MicrophoneError(RuntimeError):
 
 
 class Recorder(Protocol):
-    """Nagrywanie sterowane klawiszem: `start`, potem `stop` zwraca audio."""
+    """Nagrywanie: `start`, potem `stop` zwraca audio; `on_block` dostaje bloki na bieżąco."""
 
-    def start(self) -> None: ...
+    def start(self, on_block: Callable[[bytes], None] | None = None) -> None: ...
     def stop(self) -> Audio: ...
+
+
+class Detector(Protocol):
+    """Wykrywanie końca jednej wypowiedzi (`SpeechEndDetector`)."""
+
+    @property
+    def state(self) -> VadState: ...
+    def feed(self, pcm: bytes) -> bool: ...
 
 
 class SoundDeviceRecorder:
@@ -40,11 +57,13 @@ class SoundDeviceRecorder:
         self._sd = sd
         self._stream: Any = None
         self._chunks: list[bytes] = []
+        self._on_block: Callable[[bytes], None] | None = None
 
-    def start(self) -> None:
-        """Otwórz mikrofon i zacznij zbierać próbki."""
+    def start(self, on_block: Callable[[bytes], None] | None = None) -> None:
+        """Otwórz mikrofon i zbieraj próbki; `on_block` jest wołane w wątku audio."""
         sd = self._sounddevice()
         self._chunks = []
+        self._on_block = on_block
         try:
             self._stream = sd.RawInputStream(
                 samplerate=self._sample_rate,
@@ -66,8 +85,11 @@ class SoundDeviceRecorder:
         return Audio(b"".join(self._chunks), self._sample_rate)
 
     def _collect(self, indata: Any, frames: int, time: Any, status: Any) -> None:
-        """Callback strumienia: dopisz blok próbek."""
-        self._chunks.append(bytes(indata))
+        """Callback strumienia: dopisz blok próbek i przekaż go dalej."""
+        block = bytes(indata)
+        self._chunks.append(block)
+        if self._on_block is not None:
+            self._on_block(block)
 
     def _sounddevice(self) -> Any:
         """Moduł sounddevice (leniwie); brak PortAudio → `MicrophoneError`."""
@@ -82,7 +104,10 @@ class SoundDeviceRecorder:
 
 @dataclass
 class VoiceLoop:
-    """Pętla push-to-talk; błędy usługi, mikrofonu i STT przerywają ją wyjątkiem."""
+    """Pętla push-to-talk; błędy usługi, mikrofonu, VAD i STT przerywają ją wyjątkiem.
+
+    `new_detector` (jeden detektor na nagranie) włącza kończenie nagrania ciszą.
+    """
 
     chat: Callable[[str, str | None], dict[str, Any]]
     transcribe: Callable[[Audio], str]
@@ -90,10 +115,11 @@ class VoiceLoop:
     recorder: Recorder
     prompt: Callable[[str], str] = input
     echo: Callable[[str], None] = print
+    new_detector: Callable[[], Detector] | None = None
 
     def run(self, session_id: str | None = None) -> str | None:
         """Tury do „koniec” albo końca wejścia; zwraca id ostatniej sesji."""
-        self.echo(INTRO_TEXT)
+        self.echo(INTRO_TEXT if self.new_detector is None else VAD_INTRO_TEXT)
         while True:
             try:
                 key = self.prompt(IDLE_PROMPT)
@@ -119,6 +145,12 @@ class VoiceLoop:
         return reply.get("session_id") or session_id
 
     def _record(self) -> Audio:
+        """Jedno nagranie, zakończone klawiszem albo (z detektorem) ciszą."""
+        if self.new_detector is None:
+            return self._record_until_key()
+        return self._record_until_silence(self.new_detector())
+
+    def _record_until_key(self) -> Audio:
         """Nagrywaj do naciśnięcia Enter (mikrofon zamykany także przy przerwaniu)."""
         self.recorder.start()
         try:
@@ -128,6 +160,32 @@ class VoiceLoop:
         finally:
             audio = self.recorder.stop()
         return audio
+
+    def _record_until_silence(self, detector: Detector) -> Audio:
+        """Nagrywaj, aż mówca zamilknie; bez mowy zwraca puste nagranie."""
+        blocks: SimpleQueue[bytes] = SimpleQueue()  # analiza poza wątkiem audio
+        self.recorder.start(blocks.put)
+        try:
+            self.echo(VAD_RECORDING_TEXT)
+            heard = self._wait_for_end(detector, blocks)
+        finally:
+            audio = self.recorder.stop()
+        return audio if heard else Audio(b"", audio.sample_rate)
+
+    def _wait_for_end(self, detector: Detector, blocks: SimpleQueue[bytes]) -> bool:
+        """Czekaj na koniec wypowiedzi; `False`, gdy nikt się nie odezwał na czas."""
+        waited_bytes = 0
+        while True:
+            try:
+                block = blocks.get(timeout=BLOCK_TIMEOUT_S)
+            except Empty:
+                raise MicrophoneError(MICROPHONE_STALLED_TEXT) from None
+            if detector.feed(block):
+                return True
+            waited_bytes += len(block)
+            waited_s = waited_bytes / (SAMPLE_RATE * SAMPLE_WIDTH)
+            if detector.state is VadState.WAITING and waited_s >= SPEECH_WAIT_S:
+                return False
 
     def _transcribe(self, audio: Audio) -> str:
         """Tekst z nagrania; puste nagranie daje pusty tekst."""

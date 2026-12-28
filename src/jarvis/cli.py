@@ -149,15 +149,20 @@ def say(
 
 
 @app.command()
-def voice() -> None:
-    """Rozmowa głosowa push-to-talk: Enter zaczyna i kończy nagranie."""
+def voice(
+    vad: Annotated[
+        bool, typer.Option("--vad", help="Kończ nagranie samo, gdy zamilkniesz.")
+    ] = False,
+) -> None:
+    """Rozmowa głosowa: Enter zaczyna nagranie, drugi Enter (albo cisza z --vad) je kończy."""
     from jarvis.voice import ptt, stt  # import tu: głos ładuje ciężkie biblioteki
+    from jarvis.voice.vad import VadError
 
     client = make_client()
     try:
         client.health()
-        build_voice_loop(client).run()
-    except (ClientError, ptt.MicrophoneError, stt.SttError) as exc:
+        build_voice_loop(client, vad).run()
+    except (ClientError, ptt.MicrophoneError, stt.SttError, VadError) as exc:
         _fail(exc)
     except KeyboardInterrupt:
         typer.echo("")
@@ -165,17 +170,20 @@ def voice() -> None:
         client.close()
 
 
-def build_voice_loop(client: JarvisClient) -> VoiceLoop:
-    """Pętla push-to-talk: mikrofon, STT z `.env`, usługa przez `client`, głos Piper."""
+def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
+    """Pętla głosowa: mikrofon, STT z `.env`, usługa przez `client`, głos Piper, opcjonalnie VAD."""
     from jarvis.voice import ptt, speech, stt, tts
+    from jarvis.voice.vad import SpeechEndDetector
 
+    settings = load_settings()
     speaker = tts.Tts()
     return ptt.VoiceLoop(
         chat=client.chat,
-        transcribe=stt.Stt.from_settings(load_settings()).transcribe,
+        transcribe=stt.Stt.from_settings(settings).transcribe,
         speak=lambda text: speech.speak_sentences(text, speaker.synthesize, tts.play_sounddevice),
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
+        new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
     )
 
 

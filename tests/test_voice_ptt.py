@@ -14,6 +14,7 @@ from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient
 from jarvis.voice import ptt
 from jarvis.voice.stt import SAMPLE_RATE, SttError
 from jarvis.voice.tts import Audio, TtsError
+from jarvis.voice.vad import VadError, VadState
 
 SPEECH = Audio(b"\x01\x00" * 160, SAMPLE_RATE)
 SILENCE = Audio(b"", SAMPLE_RATE)
@@ -22,12 +23,16 @@ SILENCE = Audio(b"", SAMPLE_RATE)
 class FakeRecorder:
     """Nagrywanie z gotowymi nagraniami; zapisuje wywołania."""
 
-    def __init__(self, recordings: list[Audio]) -> None:
+    def __init__(self, recordings: list[Audio], blocks: list[bytes] | None = None) -> None:
         self._recordings = iter(recordings)
+        self._blocks = blocks or []
         self.calls: list[str] = []
 
-    def start(self) -> None:
+    def start(self, on_block: Callable[[bytes], None] | None = None) -> None:
         self.calls.append("start")
+        if on_block is not None:
+            for block in self._blocks:
+                on_block(block)
 
     def stop(self) -> Audio:
         self.calls.append("stop")
@@ -198,6 +203,90 @@ def test_tts_error_is_reported_and_loop_continues() -> None:
     assert [k for k in flow.kinds() if k == "chat"] == ["chat", "chat"]
 
 
+# --- tryb --vad: koniec nagrania po ciszy ---
+
+SECOND = b"\x01\x00" * SAMPLE_RATE
+
+
+class FakeDetector:
+    """Detektor kierowany listą stanów: jeden stan na każdy blok."""
+
+    def __init__(self, states: list[VadState]) -> None:
+        self._states = iter(states)
+        self.state = VadState.WAITING
+        self.fed: list[bytes] = []
+
+    def feed(self, pcm: bytes) -> bool:
+        self.fed.append(pcm)
+        self.state = next(self._states)
+        return self.state is VadState.ENDED
+
+
+def vad_loop(flow: Flow, blocks: int, *detectors: FakeDetector) -> ptt.VoiceLoop:
+    """Pętla z VAD: mikrofon podaje sekundowe bloki, każde nagranie ma swój detektor."""
+    flow.recorder._blocks = [SECOND] * blocks
+    return flow.loop(new_detector=iter(detectors).__next__)
+
+
+def test_vad_silence_ends_recording_without_second_key() -> None:
+    detector = FakeDetector([VadState.WAITING, VadState.SPEAKING, VadState.PAUSE, VadState.ENDED])
+    flow = Flow(["", "koniec"], [SPEECH], ["cześć"], [{"session_id": "s1", "text": "Hej."}])
+
+    assert vad_loop(flow, 6, detector).run() == "s1"
+
+    assert flow.kinds() == ["prompt", "stt", "chat", "speak", "prompt"]
+    assert ("prompt", ptt.RECORDING_PROMPT) not in flow.events
+    assert flow.events[1] == ("stt", SPEECH)
+    assert detector.fed == [SECOND] * 4  # po końcu wypowiedzi nic więcej nie jest analizowane
+    assert flow.recorder.calls == ["start", "stop"]
+    assert flow.output[:2] == [ptt.VAD_INTRO_TEXT, ptt.VAD_RECORDING_TEXT]
+
+
+def test_vad_uses_new_detector_for_each_recording() -> None:
+    detectors = [FakeDetector([VadState.SPEAKING, VadState.ENDED]) for _ in range(2)]
+    flow = Flow(
+        ["", "", "koniec"], [SPEECH] * 2, ["a", "b"], [{"session_id": "s", "text": "ok"}] * 2
+    )
+    vad_loop(flow, 2, *detectors).run()
+    assert [len(d.fed) for d in detectors] == [2, 2]
+    assert flow.kinds().count("chat") == 2
+
+
+def test_vad_no_speech_gives_up_and_skips_stt() -> None:
+    limit = int(ptt.SPEECH_WAIT_S)
+    detector = FakeDetector([VadState.WAITING] * (limit + 5))
+    flow = Flow(["", "koniec"], [SPEECH], [])
+    vad_loop(flow, limit + 5, detector).run()
+    assert len(detector.fed) == limit
+    assert flow.kinds() == ["prompt", "prompt"]
+    assert ptt.NOTHING_HEARD_TEXT in flow.output
+    assert flow.recorder.calls == ["start", "stop"]
+
+
+def test_vad_long_speech_is_not_cut_by_waiting_limit() -> None:
+    length = int(ptt.SPEECH_WAIT_S) * 3
+    detector = FakeDetector([VadState.SPEAKING] * (length - 1) + [VadState.ENDED])
+    flow = Flow([""], [SPEECH], ["długo"], [{"session_id": "s", "text": "ok"}])
+    vad_loop(flow, length, detector).run()
+    assert len(detector.fed) == length
+    assert "chat" in flow.kinds()
+
+
+def test_vad_stalled_microphone_raises_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ptt, "BLOCK_TIMEOUT_S", 0.01)
+    flow = Flow([""], [SPEECH], [])
+    with pytest.raises(ptt.MicrophoneError, match="przestał przesyłać"):
+        vad_loop(flow, 1, FakeDetector([VadState.SPEAKING])).run()
+    assert flow.recorder.calls == ["start", "stop"]
+
+
+def test_vad_detector_error_closes_microphone() -> None:
+    flow = Flow([""], [SPEECH], [])
+    with pytest.raises(StopIteration):
+        vad_loop(flow, 1, FakeDetector([])).run()
+    assert flow.recorder.calls == ["start", "stop"]
+
+
 # --- SoundDeviceRecorder z atrapą modułu sounddevice ---
 
 
@@ -247,6 +336,17 @@ def test_recorder_collects_blocks() -> None:
     audio = recorder.stop()
     assert audio == Audio(b"\x01\x00\x02\x00\x03\x00", SAMPLE_RATE)
     assert stream.state == ["start", "stop", "close"]
+
+
+def test_recorder_passes_blocks_on() -> None:
+    sd = FakeSd()
+    recorder = ptt.SoundDeviceRecorder(sd=sd)
+    seen: list[bytes] = []
+    recorder.start(seen.append)
+    sd.streams[0].callback(b"\x01\x00", 1, None, None)
+    sd.streams[0].callback(b"\x02\x00", 1, None, None)
+    assert seen == [b"\x01\x00", b"\x02\x00"]
+    assert recorder.stop().pcm == b"\x01\x00\x02\x00"
 
 
 def test_recorder_starts_fresh_each_time() -> None:
@@ -304,7 +404,7 @@ def install(monkeypatch: pytest.MonkeyPatch, requests: list[httpx.Request]) -> C
         client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(recording))
         monkeypatch.setattr(cli, "make_client", lambda: client)
         monkeypatch.setattr(
-            cli, "build_voice_loop", lambda c: flow.loop(chat=c.chat, echo=print, **kw)
+            cli, "build_voice_loop", lambda c, vad: flow.loop(chat=c.chat, echo=print, **kw)
         )
         return flow
 
@@ -362,6 +462,54 @@ def test_voice_command_ctrl_c_exits_cleanly(install) -> None:
     install(service, Flow([], [], []), prompt=interrupt)
     result = CliRunner().invoke(cli.app, ["voice"])
     assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(("args", "expected"), [(["voice"], False), (["voice", "--vad"], True)])
+def test_voice_command_passes_vad_flag(
+    monkeypatch: pytest.MonkeyPatch, args: list[str], expected: bool
+) -> None:
+    seen: list[bool] = []
+
+    def build(client: JarvisClient, vad: bool) -> ptt.VoiceLoop:
+        seen.append(vad)
+        return Flow([], [], []).loop()
+
+    client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(service))
+    monkeypatch.setattr(cli, "make_client", lambda: client)
+    monkeypatch.setattr(cli, "build_voice_loop", build)
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    assert seen == [expected]
+
+
+def test_voice_command_vad_error(install) -> None:
+    def broken() -> FakeDetector:
+        raise VadError("Nie można wczytać modelu wykrywania mowy: brak")
+
+    flow = install(service, Flow([""], [], []), new_detector=broken)
+    result = CliRunner().invoke(cli.app, ["voice", "--vad"])
+    assert result.exit_code == 1
+    assert "Nie można wczytać modelu wykrywania mowy" in result.stderr
+    assert flow.recorder.calls == []  # model wczytany przed otwarciem mikrofonu
+
+
+def test_build_voice_loop_vad_uses_configured_silence(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from jarvis.voice import stt, vad
+
+    limits: list[int] = []
+    monkeypatch.setattr(cli, "load_settings", lambda: SimpleNamespace(vad_silence_ms=1234))
+    monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: SimpleNamespace(transcribe=None))
+    monkeypatch.setattr(vad, "SpeechEndDetector", limits.append)
+    client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(service))
+
+    assert cli.build_voice_loop(client).new_detector is None
+    new_detector = cli.build_voice_loop(client, vad=True).new_detector
+    assert new_detector is not None
+    new_detector()
+    new_detector()
+    assert limits == [1234, 1234]
 
 
 def test_build_voice_loop_wires_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
