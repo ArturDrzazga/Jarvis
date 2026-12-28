@@ -2,12 +2,14 @@
 
 Uruchomienie: `uv run python scripts/voice_benchmark.py [--models tiny base small medium]
 [--device cpu] [--repeats 3]`. Wynik (tabele Markdown) trafia na standardowe wyjście.
+Z `--wake-seconds 60` mierzy tylko zużycie CPU przez nasłuch wake word (na ciszy, bez mikrofonu).
 Modele Whisper są pobierane przy pierwszym użyciu, więc miarodajny jest drugi przebieg.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import re
 import statistics
@@ -17,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from jarvis.voice.tts import Audio
+from jarvis.voice.tts import SAMPLE_WIDTH, Audio
 
 Clock = Callable[[], float]
 
@@ -31,6 +33,8 @@ TTS_TEXTS = {
 }
 STT_TEXT = TTS_TEXTS["średni"]
 DEFAULT_MODELS = ("tiny", "base", "small", "medium")
+WAKE_BLOCK_S = 0.08  # ramka openWakeWord
+WAKE_SAMPLE_RATE = 16000
 
 
 class TtsLike(Protocol):
@@ -43,6 +47,12 @@ class SttLike(Protocol):
     """To, czego pomiar używa z `jarvis.voice.stt.Stt`."""
 
     def transcribe(self, audio: Audio) -> str: ...
+
+
+class WakeLike(Protocol):
+    """To, czego pomiar używa z `jarvis.voice.wake.WakeWordDetector`."""
+
+    def feed(self, pcm: bytes) -> bool: ...
 
 
 SttFactory = Callable[[str, str], SttLike]
@@ -78,6 +88,25 @@ class SttResult:
     def rtf(self) -> float:
         """Real-time factor: czas rozpoznania / długość audio (mniej = szybciej)."""
         return self.transcribe_s / self.audio_s
+
+
+@dataclass(frozen=True)
+class WakeResult:
+    """Zużycie CPU przez nasłuch wake word w czasie rzeczywistym."""
+
+    wall_s: float
+    cpu_s: float
+    cores: int
+
+    @property
+    def core_share(self) -> float:
+        """Część jednego wątku procesora."""
+        return self.cpu_s / self.wall_s
+
+    @property
+    def total_share(self) -> float:
+        """Część całego procesora (wszystkich wątków)."""
+        return self.core_share / self.cores
 
 
 def median_time[T](fn: Callable[[], T], repeats: int, clock: Clock) -> tuple[T, float]:
@@ -140,6 +169,35 @@ def bench_stt(
     return results
 
 
+def bench_wake(
+    detector: WakeLike,
+    seconds: float,
+    cores: int,
+    clock: Clock = time.perf_counter,
+    cpu_clock: Clock = time.process_time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> WakeResult:
+    """Podawaj detektorowi ciszę w tempie mikrofonu i zmierz czas CPU procesu."""
+    block = bytes(int(WAKE_BLOCK_S * WAKE_SAMPLE_RATE) * SAMPLE_WIDTH)
+    start, cpu_start = clock(), cpu_clock()
+    for i in range(1, round(seconds / WAKE_BLOCK_S) + 1):
+        sleep(max(0.0, start + i * WAKE_BLOCK_S - clock()))
+        detector.feed(block)
+    return WakeResult(clock() - start, cpu_clock() - cpu_start, cores)
+
+
+def render_wake_table(result: WakeResult) -> str:
+    """Tabela Markdown ze zużyciem CPU przez nasłuch."""
+    return "\n".join(
+        [
+            "| Czas nasłuchu [s] | Czas CPU [s] | Jeden wątek CPU | Cały procesor |",
+            "|---:|---:|---:|---:|",
+            f"| {result.wall_s:.1f} | {result.cpu_s:.2f} | {result.core_share:.1%} "
+            f"| {result.total_share:.2%} |",
+        ]
+    )
+
+
 def render_tts_table(first_s: float, results: Sequence[TtsResult]) -> str:
     """Tabela Markdown z wynikami TTS."""
     lines = [
@@ -182,7 +240,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--models", nargs="+", default=list(DEFAULT_MODELS))
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--wake-seconds", type=float, help="zmierz tylko nasłuch wake word")
     args = parser.parse_args(argv)
+
+    if args.wake_seconds is not None:
+        from jarvis.voice.wake import WakeWordDetector
+
+        result = bench_wake(WakeWordDetector(), args.wake_seconds, os.cpu_count() or 1)
+        print(f"## Wake word (openWakeWord)\n\n{render_wake_table(result)}")
+        return 0
 
     from jarvis.voice.tts import Tts
 

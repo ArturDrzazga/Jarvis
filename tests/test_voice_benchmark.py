@@ -134,7 +134,39 @@ def test_bench_stt_per_model_first_call_median_and_wer() -> None:
     assert (small.text, small.wer, small.rtf) == ("Utwórz zadanie testowe.", 0.0, 1.0)
 
 
+# --- wake word ---
+
+
+def test_bench_wake_feeds_silence_at_microphone_pace() -> None:
+    now = [100.0]
+    slept: list[float] = []
+    fed: list[bytes] = []
+
+    class FakeDetector:
+        def feed(self, pcm: bytes) -> bool:
+            fed.append(pcm)
+            now[0] += 0.01  # analiza trwa 10 ms
+            return False
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    result = vb.bench_wake(FakeDetector(), 0.4, 4, lambda: now[0], StepClock([1.0, 1.041]), sleep)
+
+    assert fed == [bytes(2560)] * 5  # 5 ramek po 80 ms, int16
+    assert slept == pytest.approx([0.08, 0.07, 0.07, 0.07, 0.07])
+    assert result.wall_s == pytest.approx(0.41)
+    assert result.core_share == pytest.approx(0.1)
+    assert result.total_share == pytest.approx(0.025)
+
+
 # --- tabele ---
+
+
+def test_render_wake_table() -> None:
+    table = vb.render_wake_table(vb.WakeResult(wall_s=60.0, cpu_s=1.5, cores=10))
+    assert "| 60.0 | 1.50 | 2.5% | 0.25% |" in table
 
 
 def test_render_tts_table() -> None:
@@ -169,6 +201,12 @@ def test_doc_has_stt_row_for_each_default_model() -> None:
     assert "| Model | Pierwsze wywołanie [s] | Rozpoznanie [s] | RTF | WER |" in doc
     for model in vb.DEFAULT_MODELS:
         assert re.search(rf"^\| {model} \| [\d.]+ \| [\d.]+ \|", doc, re.MULTILINE), model
+
+
+def test_doc_has_idle_cpu_of_wake_word() -> None:
+    doc = _doc()
+    assert "| Czas nasłuchu [s] | Czas CPU [s] | Jeden wątek CPU | Cały procesor |" in doc
+    assert re.search(r"^\| [\d.]+ \| [\d.]+ \| [\d.]+% \| [\d.]+% \|", doc, re.MULTILINE)
 
 
 def test_doc_has_recommendation() -> None:

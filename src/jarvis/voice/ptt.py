@@ -50,11 +50,18 @@ class Detector(Protocol):
 
 
 class SoundDeviceRecorder:
-    """Nagrywanie z domyślnego mikrofonu (mono, int16, 16 kHz) przez sounddevice."""
+    """Nagrywanie z domyślnego mikrofonu (mono, int16, 16 kHz) przez sounddevice.
 
-    def __init__(self, sample_rate: int = SAMPLE_RATE, sd: Any = None) -> None:
+    `keep_audio=False` tylko przekazuje bloki do `on_block` (długi nasłuch bez rosnącej
+    pamięci), a `stop` zwraca wtedy puste audio.
+    """
+
+    def __init__(
+        self, sample_rate: int = SAMPLE_RATE, sd: Any = None, keep_audio: bool = True
+    ) -> None:
         self._sample_rate = sample_rate
         self._sd = sd
+        self._keep_audio = keep_audio
         self._stream: Any = None
         self._chunks: list[bytes] = []
         self._on_block: Callable[[bytes], None] | None = None
@@ -87,7 +94,8 @@ class SoundDeviceRecorder:
     def _collect(self, indata: Any, frames: int, time: Any, status: Any) -> None:
         """Callback strumienia: dopisz blok próbek i przekaż go dalej."""
         block = bytes(indata)
-        self._chunks.append(block)
+        if self._keep_audio:
+            self._chunks.append(block)
         if self._on_block is not None:
             self._on_block(block)
 

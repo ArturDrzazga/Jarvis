@@ -1,4 +1,4 @@
-# Pomiar wydajności głosu (TTS i STT)
+# Pomiar wydajności głosu (TTS, STT i wake word)
 
 Czas syntezy mowy (Piper) i rozpoznawania mowy (faster-whisper) dla kilku rozmiarów modelu Whisper.
 Wyniki służą do wyboru `JARVIS_STT_MODEL` i `JARVIS_STT_DEVICE`.
@@ -45,6 +45,19 @@ Wzorzec: „Dzisiaj o piętnastej mam spotkanie z zespołem, przypomnij mi o nim
 | medium | 12.90 | 9.48 | 1.691 | 7% | Dzisiaj o 15 mam spotkanie z zespołem. Przypomnij mi o nim pół godziny wcześniej. |
 
 Rozmiar modeli na dysku (`models/whisper/`): tiny 75 MB, base 142 MB, small 464 MB, medium 1.5 GB.
+
+## Wake word (openWakeWord, „hey jarvis”) — zużycie CPU w spoczynku
+
+| Czas nasłuchu [s] | Czas CPU [s] | Jeden wątek CPU | Cały procesor |
+|---:|---:|---:|---:|
+| 60.0 | 3.31 | 5.5% | 0.46% |
+
+- Skrypt: `uv run python scripts/voice_benchmark.py --wake-seconds 60`, ten sam sprzęt co wyżej.
+- Detektor (`jarvis.voice.wake.WakeWordDetector`) dostaje ciszę w tempie mikrofonu, ramka co
+  80 ms. Mierzony jest czas CPU całego procesu, bez wczytania modelu. Model liczy każdą ramkę tak
+  samo, niezależnie od tego, czy ktoś mówi.
+- Pomiar nie obejmuje samego przechwytywania dźwięku z mikrofonu (PortAudio).
+- Wniosek: nasłuch może działać stale. Analiza jest lokalna, bez połączeń sieciowych.
 
 ## Rekomendacja
 

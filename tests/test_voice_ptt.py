@@ -349,6 +349,17 @@ def test_recorder_passes_blocks_on() -> None:
     assert recorder.stop().pcm == b"\x01\x00\x02\x00"
 
 
+def test_recorder_can_pass_blocks_without_keeping_them() -> None:
+    sd = FakeSd()
+    recorder = ptt.SoundDeviceRecorder(sd=sd, keep_audio=False)
+    blocks: list[bytes] = []
+    recorder.start(blocks.append)
+    sd.streams[0].callback(b"\x01\x00", 1, None, None)
+    sd.streams[0].callback(b"\x02\x00", 1, None, None)
+    assert recorder.stop() == SILENCE
+    assert blocks == [b"\x01\x00", b"\x02\x00"]
+
+
 def test_recorder_starts_fresh_each_time() -> None:
     sd = FakeSd()
     recorder = ptt.SoundDeviceRecorder(sd=sd)

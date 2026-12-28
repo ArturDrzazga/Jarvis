@@ -23,6 +23,7 @@ DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_VAD_SILENCE_MS = 800
+DEFAULT_WAKE_THRESHOLD = 0.5
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 
 
@@ -45,6 +46,7 @@ class Settings:
     stt_model: str
     stt_device: str
     vad_silence_ms: int
+    wake_threshold: float
 
 
 def load_settings(
@@ -75,6 +77,7 @@ def load_settings(
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
+        wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
     )
 
 
@@ -127,6 +130,19 @@ def _vad_silence_ms(raw: str | None) -> int:
     if silence_ms <= 0:
         raise ConfigError(f"JARVIS_VAD_SILENCE_MS={silence_ms} musi być większe od zera.")
     return silence_ms
+
+
+def _wake_threshold(raw: str | None) -> float:
+    """Sparsuj próg wykrycia wake word (liczba większa od 0 i mniejsza od 1)."""
+    if not raw:
+        return DEFAULT_WAKE_THRESHOLD
+    try:
+        threshold = float(raw)
+    except ValueError:
+        raise ConfigError(f"JARVIS_WAKE_THRESHOLD={raw!r} nie jest liczbą.") from None
+    if not 0 < threshold < 1:
+        raise ConfigError(f"JARVIS_WAKE_THRESHOLD={raw} musi być między 0 a 1.")
+    return threshold
 
 
 def _log_level(raw: str) -> str:

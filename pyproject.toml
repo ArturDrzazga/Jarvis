@@ -10,6 +10,7 @@ dependencies = [
     "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
     "numpy>=2.5.5",
+    "openwakeword>=0.4.0,<0.5",
     "piper-tts>=1.9.2",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.5",
