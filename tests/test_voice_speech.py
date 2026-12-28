@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import httpx
 import pytest
@@ -256,7 +257,9 @@ def test_playback_error_propagates() -> None:
 # --- podłączenie w `jarvis voice` ---
 
 
-def test_voice_loop_speaks_sentence_by_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_voice_loop_speaks_sentence_by_sentence(
+    monkeypatch: pytest.MonkeyPatch, private_dir: Path
+) -> None:
     from jarvis.voice import stt
 
     rec = Recorder()
@@ -280,6 +283,10 @@ def test_voice_loop_speaks_sentence_by_sentence(monkeypatch: pytest.MonkeyPatch)
     client = JarvisClient(
         "http://127.0.0.1:1", "t", httpx.MockTransport(lambda _: httpx.Response(200))
     )
+    (private_dir / "pronunciation.txt").write_text("GitHub = git. hab", encoding="utf-8")
     loop = cli.build_voice_loop(client)
-    loop.speak("Pierwsze zdanie. Drugie zdanie.")
-    assert [t for k, t in rec.events if k == "play"] == ["Pierwsze zdanie.", "Drugie zdanie."]
+    loop.speak("Pierwsze zdanie. Drugie: **GitHub**.")
+    assert [t for k, t in rec.events if k == "play"] == [
+        "Pierwsze zdanie.",
+        "Drugie: git. hab.",
+    ]

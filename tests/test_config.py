@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.config import REPO_DIR, ConfigError, Settings, load_settings
+from jarvis.config import REPO_DIR, ConfigError, Settings, load_private_dir, load_settings
 
 
 def _load(tmp_path: Path, **env: str) -> Settings:
@@ -126,6 +126,14 @@ def test_missing_env_file_is_ignored(tmp_path: Path) -> None:
         environ={"JARVIS_VAULT_DIR": str(tmp_path)}, env_file=tmp_path / "brak.env"
     )
     assert settings.vault_dir == tmp_path
+
+
+def test_load_private_dir_does_not_need_vault(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"JARVIS_PRIVATE_DIR={(tmp_path / 'priv').as_posix()}\n", encoding="utf-8")
+    assert load_private_dir({}, env_file) == tmp_path / "priv"
+    assert load_private_dir({"JARVIS_PRIVATE_DIR": "./inny"}, env_file) == REPO_DIR / "inny"
+    assert load_private_dir({}, None) == REPO_DIR / "private"
 
 
 def test_env_example_lists_every_variable() -> None:

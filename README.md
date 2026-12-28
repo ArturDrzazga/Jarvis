@@ -74,7 +74,7 @@ cp .env.example .env
 | Zmienna | Opis | Domyślnie |
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
-| `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty | `./private` |
+| `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
 | `JARVIS_LOG_DIR` | logi: `jarvis.log`, `usage.jsonl` | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
@@ -161,6 +161,18 @@ mówi, nasłuch jest wstrzymany, więc nie da się mu przerwać głosem.
 
 Markdown z odpowiedzi (pogrubienia, listy, linki) nie jest czytany, a bloki kodu i tabele są
 pomijane. Pełny tekst widać na ekranie.
+
+Angielskie nazwy możesz zapisać tak, jak mają brzmieć, w pliku `private/pronunciation.txt`
+(opcjonalny, w katalogu z `JARVIS_PRIVATE_DIR`):
+
+```
+# komentarz
+GitHub = githab
+Claude = klod
+```
+
+Podmieniane są całe słowa, bez względu na wielkość liter i tylko w mowie. Odmiana („GitHuba”)
+wymaga osobnego wpisu. Zmiana pliku działa po ponownym uruchomieniu `jarvis voice`.
 
 Dobór modelu i czasy działania: [`docs/voice-benchmark.md`](docs/voice-benchmark.md).
 Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:

@@ -216,6 +216,13 @@ def test_say_strips_markdown(fake_say: list[Audio]) -> None:
     assert FakeTts.texts == ["To ważne: Plan"]
 
 
+def test_say_uses_pronunciation(fake_say: list[Audio], private_dir: Path) -> None:
+    (private_dir / "pronunciation.txt").write_text("GitHub = githab", encoding="utf-8")
+    result = CliRunner().invoke(app, ["say", "Mam **GitHub**."])
+    assert result.exit_code == 0, result.output
+    assert FakeTts.texts == ["Mam githab."]
+
+
 def test_say_saves_wav(fake_say: list[Audio], tmp_path: Path) -> None:
     path = tmp_path / "out.wav"
     result = CliRunner().invoke(app, ["say", "Dzień dobry", "--output", str(path)])

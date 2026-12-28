@@ -67,7 +67,7 @@ def load_settings(
         )
     return Settings(
         vault_dir=_path(vault),
-        private_dir=_path(values.get("JARVIS_PRIVATE_DIR") or DEFAULT_PRIVATE_DIR),
+        private_dir=_private_dir(values),
         log_dir=_path(values.get("JARVIS_LOG_DIR") or DEFAULT_LOG_DIR),
         host=_host(values.get("JARVIS_HOST") or DEFAULT_HOST),
         port=_port(values.get("JARVIS_PORT")),
@@ -79,6 +79,20 @@ def load_settings(
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
     )
+
+
+def load_private_dir(
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = DEFAULT_ENV_FILE,
+) -> Path:
+    """Sam katalog prywatny, bez wymagania reszty konfiguracji (np. dla `jarvis say`)."""
+    values = _merge(environ if environ is not None else os.environ, env_file)
+    return _private_dir(values)
+
+
+def _private_dir(values: Mapping[str, str]) -> Path:
+    """Katalog prywatny z `JARVIS_PRIVATE_DIR` albo domyślny."""
+    return _path(values.get("JARVIS_PRIVATE_DIR") or DEFAULT_PRIVATE_DIR)
 
 
 def _merge(environ: Mapping[str, str], env_file: Path | None) -> dict[str, str]:

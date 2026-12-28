@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Annotated, NoReturn
 import typer
 
 from jarvis.client import ClientError, JarvisClient
-from jarvis.config import DEFAULT_ENV_FILE, ConfigError, load_settings
+from jarvis.config import DEFAULT_ENV_FILE, ConfigError, load_private_dir, load_settings
 from jarvis.guard import ensure_subscription_only
 
 if TYPE_CHECKING:
@@ -135,10 +135,11 @@ def say(
     ] = None,
 ) -> None:
     """Wypowiedz tekst lokalnym głosem (Piper), bez usługi."""
-    from jarvis.voice import speech, tts  # import tu: synteza ładuje ciężkie biblioteki
+    from jarvis.voice import pronunciation, speech, tts  # import tu: ciężkie biblioteki
 
     try:
-        audio = tts.Tts().synthesize(speech.clean_for_speech(text))
+        lexicon = pronunciation.load_pronunciation(load_private_dir())
+        audio = tts.Tts().synthesize(lexicon.apply(speech.clean_for_speech(text)))
         if output is not None:
             audio.save_wav(output)
             typer.echo(f"Zapisano {output} ({audio.duration_s:.1f} s).")
@@ -180,15 +181,21 @@ def voice(
 
 def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
     """Pętla głosowa: mikrofon, STT z `.env`, usługa przez `client`, głos Piper, opcjonalnie VAD."""
-    from jarvis.voice import ptt, speech, stt, tts
+    from jarvis.voice import pronunciation, ptt, speech, stt, tts
     from jarvis.voice.vad import SpeechEndDetector
 
     settings = load_settings()
     speaker = tts.Tts()
+    lexicon = pronunciation.load_pronunciation(load_private_dir())
+
+    def synthesize(sentence: str) -> tts.Audio:
+        """Synteza zdania ze słownikiem wymowy; tekst na ekranie zostaje bez zmian."""
+        return speaker.synthesize(lexicon.apply(sentence))
+
     return ptt.VoiceLoop(
         chat=client.chat,
         transcribe=stt.Stt.from_settings(settings).transcribe,
-        speak=lambda text: speech.speak_sentences(text, speaker.synthesize, tts.play_sounddevice),
+        speak=lambda text: speech.speak_sentences(text, synthesize, tts.play_sounddevice),
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
         new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
