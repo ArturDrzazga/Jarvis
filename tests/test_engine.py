@@ -67,6 +67,16 @@ def test_default_prompt_is_neutral() -> None:
     assert "Artur" not in DEFAULT_SYSTEM_PROMPT
 
 
+def test_default_prompt_forbids_formatting_and_sources() -> None:
+    ban = "bez list, nagłówków, pogrubień, linków i źródeł, chyba że użytkownik wprost"
+    assert ban in DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_describes_conversation_style() -> None:
+    assert "1–3 zdaniach" in DEFAULT_SYSTEM_PROMPT
+    assert "zapytaj, czy rozwinąć" in DEFAULT_SYSTEM_PROMPT
+
+
 def test_tool_list_is_exact(tmp_path: Path) -> None:
     options = make_engine(tmp_path, FakeQuery()).options()
     assert options.tools == ["WebSearch", "WebFetch"]

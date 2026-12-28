@@ -85,7 +85,7 @@ zadaniu:
 - **Markdown jest czytany dosłownie (`speech.py`).** `**` to „gwiazdka gwiazdka”, a `[[…]]`
   Piper traktuje jako fonemy i zniekształca tekst. Linie `***`, „```” i `|---|` też są
   czytane (pomijane są tylko fragmenty, dla których Piper nie zwraca audio). Domyślny prompt w
-  `engine.py` nie zabrania Markdownu.
+  `engine.py` zabrania Markdownu, ale model może go mimo to użyć.
 - **Jedna sesja `--wake` bez końca (`handsfree.py`).** Kontekst rozmowy rośnie i zużywa limit
   subskrypcji, a reset to tylko restart.
 - **Problemy wychodzą późno (`cli.py`).** Zły token, brak mikrofonu, modelu STT lub głosu widać

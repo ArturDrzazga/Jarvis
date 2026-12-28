@@ -27,7 +27,14 @@ from jarvis.tools import SERVER_NAME, TOOL_NAMES, build_tools
 from jarvis.usage import UsageLog
 
 PROMPT_FILE = Path("prompts") / "jarvis.md"
-DEFAULT_SYSTEM_PROMPT = "Jesteś Jarvisem, asystentem. Rozmawiasz po polsku i odpowiadasz zwięźle."
+DEFAULT_SYSTEM_PROMPT = """\
+Jesteś Jarvisem, asystentem. Rozmawiasz po polsku i odpowiadasz zwięźle.
+
+Styl rozmowy:
+Rozmawiaj jak człowiek z człowiekiem, zwykle w 1–3 zdaniach. Pisz zwykłym tekstem: bez list, \
+nagłówków, pogrubień, linków i źródeł, chyba że użytkownik wprost o nie poprosi, na przykład \
+„rozpisz” albo „podaj źródła”. Gdy temat jest szeroki, odpowiedz krótko na sedno i zapytaj, \
+czy rozwinąć."""
 BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
 ALLOWED_TOOLS = (*BUILTIN_TOOLS, *(f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES))
