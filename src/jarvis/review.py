@@ -16,6 +16,7 @@ from claude_agent_sdk.types import SystemPromptPreset
 
 from jarvis.engine import OUTCOME_FAILURE, OUTCOME_MODEL_ERROR, OUTCOME_OK, QueryFn, Reply, Turn
 from jarvis.tasks import Task
+from jarvis.toolguard import RUFF_COMMANDS, reviewer_hooks
 from jarvis.usage import UsageLog
 
 COMPONENT = "reviewer"
@@ -28,6 +29,9 @@ FORMAT_RULES = (
     "Sposób pracy:\n"
     "- Przejrzyj zmiany: `git status`, `git diff` i nowe, nieśledzone pliki.\n"
     "- Uruchom `uv run pytest` i `uv run ruff check .`.\n"
+    "- Komendy uruchamiaj pojedynczo, bez potoków i przekierowań. Dozwolone są tylko: "
+    "`uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `git status`, "
+    "`git diff` i `git log`.\n"
     "- Sprawdź każde kryterium osobno.\n\n"
     "Pierwsza linia odpowiedzi musi brzmieć dokładnie `WERDYKT: APPROVED` albo "
     "`WERDYKT: CHANGES_REQUESTED`. Dalej po polsku: kryteria (OK/NIE z powodem) "
@@ -40,7 +44,7 @@ ALLOWED_TOOLS = (
     "Glob",
     "Grep",
     "Bash(uv run pytest:*)",
-    "Bash(uv run ruff:*)",
+    *(f"Bash({command})" for command in RUFF_COMMANDS),
     "Bash(git status:*)",
     "Bash(git diff:*)",
     "Bash(git log:*)",
@@ -95,7 +99,10 @@ def load_reviewer_prompt(private_dir: Path) -> str:
 
 
 def build_reviewer_options(workdir: Path, prompt: str) -> ClaudeAgentOptions:
-    """Opcje sesji recenzenta: odczyt plików, testy, lint i podgląd gita; bez edycji."""
+    """Opcje sesji recenzenta: odczyt plików, testy, lint i podgląd gita; bez edycji.
+
+    Hook `reviewer_hooks` odrzuca każdą inną komendę Bash, także `--fix` i `--output`.
+    """
     system_prompt: SystemPromptPreset = {
         "type": "preset",
         "preset": "claude_code",
@@ -109,6 +116,7 @@ def build_reviewer_options(workdir: Path, prompt: str) -> ClaudeAgentOptions:
         allowed_tools=list(ALLOWED_TOOLS),
         disallowed_tools=list(FORBIDDEN_TOOLS),
         permission_mode="dontAsk",
+        hooks={"PreToolUse": reviewer_hooks()},
         strict_mcp_config=True,
     )
 

@@ -24,6 +24,7 @@ from jarvis.engine import (
 )
 from jarvis.review import CommitError, CommitFn, Reviewer, git_commit, run_git
 from jarvis.tasks import Task, TaskStore
+from jarvis.toolguard import friday_hooks
 from jarvis.usage import UsageLog
 
 COMPONENT = "friday"
@@ -163,6 +164,8 @@ def build_friday_options(
     Bez ustawień z dysku (`setting_sources=[]`): uprawnienia z `.claude/settings*.json` repo nie
     poszerzają `ALLOWED_TOOLS`, a `CLAUDE.md` nie miesza przebiegu `/nastepne` z runnerem.
 
+    Hook `friday_hooks` odrzuca Edit i Write poza `workdir`.
+
     `resume` wznawia wcześniejszą sesję Fridaya (poprawki po recenzji).
     """
     system_prompt: SystemPromptPreset = {
@@ -178,6 +181,7 @@ def build_friday_options(
         allowed_tools=list(ALLOWED_TOOLS),
         disallowed_tools=list(FORBIDDEN_TOOLS),
         permission_mode="dontAsk",
+        hooks={"PreToolUse": friday_hooks(workdir)},
         strict_mcp_config=True,
         resume=resume,
     )
