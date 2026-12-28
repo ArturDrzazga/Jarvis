@@ -73,16 +73,20 @@ class SoundDeviceRecorder:
         self._chunks = []
         self._on_block = on_block
         try:
-            self._stream = sd.RawInputStream(
+            stream = sd.RawInputStream(
                 samplerate=self._sample_rate,
                 channels=1,
                 dtype="int16",
                 callback=self._collect,
             )
-            self._stream.start()
+            try:
+                stream.start()
+            except BaseException:  # także Ctrl+C: otwarty strumień trzymałby mikrofon
+                stream.close()
+                raise
         except sd.PortAudioError as exc:
-            self._stream = None
             raise MicrophoneError(f"{NO_MICROPHONE_TEXT}: {exc}") from None
+        self._stream = stream
 
     def stop(self) -> Audio:
         """Zatrzymaj nagranie i zwróć zebrane audio."""

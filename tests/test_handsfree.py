@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from jarvis import cli
-from jarvis.client import ClientError, JarvisClient
+from jarvis.client import ClientError, JarvisClient, TransientError
 from jarvis.voice import handsfree, ptt, stt, tts, vad, wake
 from jarvis.voice.handsfree import HandsFreeLoop, HandsFreeState, signal_tone
 from jarvis.voice.stt import SAMPLE_RATE
@@ -152,6 +152,63 @@ def test_service_error_ends_loop() -> None:
         World(["cześć"]).loop(chat=down).run()
 
 
+class FlakyChat:
+    """Usługa z zaplanowanym przebiegiem: `True` to odpowiedź, `False` chwilowy błąd."""
+
+    def __init__(self, *results: bool) -> None:
+        self._results = iter(results)
+
+    def __call__(self, message: str, session_id: str | None) -> dict[str, Any]:
+        if next(self._results):
+            return dict(REPLY)
+        raise TransientError("usługa milczy")
+
+
+def test_one_service_error_is_spoken_and_returns_to_listening() -> None:
+    spoken: list[str] = []
+    world = World(["cześć"])
+    loop = world.loop(chat=FlakyChat(False), speak=spoken.append)
+    states = [loop.step() for _ in range(5)]
+    assert states == [S.SIGNAL, S.RECORDING, S.THINKING, S.SPEAKING, S.LISTENING]
+    assert spoken == [handsfree.SERVICE_ERROR_TEXT]
+    assert "usługa milczy" in world.output
+
+
+def test_three_service_errors_in_a_row_end_loop() -> None:
+    world = World(["a", "b", "c"], wakes=9)
+    with pytest.raises(TransientError, match="usługa milczy"):
+        world.loop(chat=FlakyChat(False, False, False)).run()
+    assert world.events.count("wake") == 3
+    assert world.events.count("speak") == 2  # po trzecim błędzie nie ma już zachęty do próby
+
+
+def test_reply_resets_service_error_count() -> None:
+    world = World(["a", "b", "c", "d", "e"], wakes=5)
+    with pytest.raises(KeyboardInterrupt):  # 2 błędy, odpowiedź, 2 błędy: tryb działa dalej
+        world.loop(chat=FlakyChat(False, False, True, False, False)).run()
+    assert world.events.count("speak") == 5
+
+
+def test_silence_does_not_reset_service_error_count() -> None:
+    world = World(["a", "b", "", "c"], wakes=9)
+    with pytest.raises(TransientError):
+        world.loop(chat=FlakyChat(False, False, False)).run()
+    assert world.events.count("wake") == 4
+
+
+def test_session_survives_service_error() -> None:
+    world = World(["a", "b", "c"], wakes=3)
+    flaky = FlakyChat(True, False, True)
+
+    def chat(message: str, session_id: str | None) -> dict[str, Any]:
+        world.sessions.append(session_id)
+        return flaky(message, session_id)
+
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(chat=chat).run()
+    assert world.sessions == [None, "s1", "s1"]
+
+
 def test_signal_tone_is_short_and_audible() -> None:
     tone = signal_tone()
     samples = np.frombuffer(tone.pcm, dtype=np.int16)
@@ -176,6 +233,25 @@ def test_wake_flag_runs_hands_free_loop(monkeypatch: pytest.MonkeyPatch) -> None
     assert result.exit_code == 0, result.output  # Ctrl+C kończy bez błędu
     assert "Jarvis: Hej." in result.output
     assert world.events[-2:] == ["speak", "wake"]
+
+
+def test_wake_command_exits_with_1_after_three_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    chats: list[str] = []
+
+    def service(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        chats.append(request.url.path)
+        return httpx.Response(503, json={"detail": "przeciążenie"})
+
+    world = World(["a", "b", "c"], wakes=9)
+    client = JarvisClient("http://127.0.0.1:8765", "token", httpx.MockTransport(service))
+    monkeypatch.setattr(cli, "make_client", lambda: client)
+    monkeypatch.setattr(cli, "build_hands_free_loop", lambda c: world.loop(chat=c.chat))
+    result = CliRunner().invoke(cli.app, ["voice", "--wake"])
+    assert result.exit_code == 1
+    assert "przeciążenie" in result.stderr
+    assert chats == ["/chat"] * 3
 
 
 def test_wake_model_error_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:

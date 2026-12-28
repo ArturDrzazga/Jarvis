@@ -10,7 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from jarvis import cli
-from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient
+from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient, TransientError
 from jarvis.voice import ptt
 from jarvis.voice.speech import speak_sentences
 from jarvis.voice.stt import SAMPLE_RATE, SttError
@@ -407,6 +407,26 @@ def test_recorder_without_microphone_gives_polish_message() -> None:
     assert recorder.stop().pcm == b""
 
 
+@pytest.mark.parametrize(
+    ("error", "raised"),
+    [(FakePortAudioError("Device busy"), ptt.MicrophoneError), (KeyboardInterrupt(), None)],
+)
+def test_recorder_closes_stream_when_start_fails(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, raised: type[BaseException] | None
+) -> None:
+    def broken(stream: FakeStream) -> None:
+        raise error
+
+    monkeypatch.setattr(FakeStream, "start", broken)
+    sd = FakeSd()
+    recorder = ptt.SoundDeviceRecorder(sd=sd)
+    with pytest.raises(raised or type(error)):
+        recorder.start()
+    assert sd.streams[0].state == ["close"]
+    assert recorder.stop().pcm == b""  # nie rusza zamkniętego strumienia
+    assert sd.streams[0].state == ["close"]
+
+
 def test_recorder_without_portaudio_gives_polish_message(monkeypatch: pytest.MonkeyPatch) -> None:
     import builtins
 
@@ -582,3 +602,29 @@ def test_build_voice_loop_wires_dependencies(monkeypatch: pytest.MonkeyPatch) ->
 def test_client_health() -> None:
     client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(service))
     assert client.health() == {"status": "ok"}
+
+
+@pytest.mark.parametrize(
+    ("failure", "transient"),
+    [
+        (httpx.ConnectError("x"), True),
+        (httpx.ReadTimeout("x"), True),
+        (httpx.ReadError("x"), True),
+        (500, True),
+        (503, True),
+        (401, False),
+        (422, False),
+    ],
+)
+def test_client_marks_only_temporary_errors_as_transient(
+    failure: Exception | int, transient: bool
+) -> None:
+    def broken(request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, int):
+            return httpx.Response(failure)
+        raise failure
+
+    client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(broken))
+    with pytest.raises(ClientError) as caught:
+        client.chat("hej")
+    assert isinstance(caught.value, TransientError) is transient

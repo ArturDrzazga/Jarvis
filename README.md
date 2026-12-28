@@ -159,6 +159,8 @@ uv run jarvis voice --wake                                    # bez klawiatury
 
 W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Gdy Jarvis
 mówi, nasłuch jest wstrzymany, więc nie da się mu przerwać głosem.
+Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i wraca do nasłuchu;
+trzy takie błędy z rzędu kończą tryb.
 
 Markdown z odpowiedzi (pogrubienia, listy, linki) nie jest czytany, a bloki kodu i tabele są
 pomijane. Pełny tekst widać na ekranie.

@@ -18,6 +18,10 @@ class ClientError(Exception):
     """Błąd wywołania usługi z komunikatem dla użytkownika (po polsku)."""
 
 
+class TransientError(ClientError):
+    """Chwilowy błąd usługi (timeout, brak połączenia, HTTP 5xx): można spróbować ponownie."""
+
+
 class JarvisClient:
     """Wywołania endpointów usługi Jarvisa."""
 
@@ -60,15 +64,20 @@ class JarvisClient:
         return self._request("GET", "/usage")
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        """Wywołaj endpoint; błędy połączenia i HTTP zamień na `ClientError`."""
+        """Wywołaj endpoint; błędy połączenia i HTTP zamień na `ClientError`.
+
+        Błędy chwilowe (połączenie, timeout, HTTP 5xx) to jego podklasa `TransientError`.
+        """
         try:
             response = self._http.request(method, path, **kwargs)
         except (httpx.ConnectError, httpx.ConnectTimeout):
-            raise ClientError(SERVICE_DOWN_TEXT) from None
+            raise TransientError(SERVICE_DOWN_TEXT) from None
         except httpx.TimeoutException:
-            raise ClientError(TIMEOUT_TEXT) from None
+            raise TransientError(TIMEOUT_TEXT) from None
         except httpx.TransportError as exc:
-            raise ClientError(f"Błąd połączenia z Jarvisem: {exc}") from None
+            raise TransientError(f"Błąd połączenia z Jarvisem: {exc}") from None
+        if response.is_server_error:
+            raise TransientError(_error_text(response))
         if response.is_error:
             raise ClientError(_error_text(response))
         return response.json()

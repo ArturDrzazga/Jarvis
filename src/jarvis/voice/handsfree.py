@@ -1,7 +1,8 @@
 """Tryb bez klawiatury: nasłuch → wake word → sygnał → nagranie → odpowiedź głosem → nasłuch.
 
 Mikrofon detektora jest otwarty wyłącznie w stanie `LISTENING`, więc Jarvis nie obudzi się
-od własnego głosu ani od sygnału.
+od własnego głosu ani od sygnału. Chwilowy błąd usługi wraca do nasłuchu; tryb kończy
+dopiero `MAX_SERVICE_ERRORS` takich błędów z rzędu.
 """
 
 from __future__ import annotations
@@ -12,11 +13,14 @@ from enum import Enum
 
 import numpy as np
 
+from jarvis.client import TransientError
 from jarvis.voice.ptt import VoiceLoop
 from jarvis.voice.tts import Audio, TtsError
 
 WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Ctrl+C kończy."
 LISTENING_TEXT = "Czekam na „hey Jarvis”…"
+SERVICE_ERROR_TEXT = "Nie udało się, spróbuj jeszcze raz."
+MAX_SERVICE_ERRORS = 3  # tyle chwilowych błędów usługi z rzędu kończy tryb
 SIGNAL_HZ = 880
 SIGNAL_S = 0.15
 SIGNAL_FADE_S = 0.01  # łagodny początek i koniec, bez trzasku
@@ -56,9 +60,13 @@ class HandsFreeLoop:
     state: HandsFreeState = field(default=HandsFreeState.LISTENING, init=False)
     _audio: Audio | None = field(default=None, init=False)
     _reply: str = field(default="", init=False)
+    _service_errors: int = field(default=0, init=False)  # z rzędu, zeruje je odpowiedź usługi
 
     def run(self) -> None:
-        """Działaj do przerwania (Ctrl+C) albo błędu usługi, mikrofonu lub modelu."""
+        """Działaj do przerwania (Ctrl+C) albo błędu mikrofonu, modelu lub usługi.
+
+        Chwilowe błędy usługi kończą tryb dopiero po `MAX_SERVICE_ERRORS` z rzędu.
+        """
         self.voice.echo(WAKE_INTRO_TEXT)
         while True:
             self.step()
@@ -98,9 +106,22 @@ class HandsFreeLoop:
         """Zamień nagranie na odpowiedź; gdy nic nie słychać, wróć do nasłuchu."""
         audio, self._audio = self._audio, None
         assert audio is not None  # ustawione w stanie RECORDING
-        reply = self.voice.ask(audio, self.session_id)
+        try:
+            reply = self.voice.ask(audio, self.session_id)
+        except TransientError as exc:
+            return self._service_failed(exc)
         if reply is None:
             return HandsFreeState.LISTENING
+        self._service_errors = 0
         self._reply = reply["text"]
         self.session_id = reply.get("session_id") or self.session_id
+        return HandsFreeState.SPEAKING
+
+    def _service_failed(self, error: TransientError) -> HandsFreeState:
+        """Powiedz o błędzie usługi i wróć do nasłuchu; ostatni dozwolony z rzędu przerywa tryb."""
+        self._service_errors += 1
+        if self._service_errors >= MAX_SERVICE_ERRORS:
+            raise error
+        self.voice.echo(str(error))
+        self._reply = SERVICE_ERROR_TEXT
         return HandsFreeState.SPEAKING
