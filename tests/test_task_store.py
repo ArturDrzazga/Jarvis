@@ -156,6 +156,35 @@ def test_list_ignores_other_files(store: TaskStore, tmp_path: Path) -> None:
     assert [task.id for task in store.list()] == ["T-0001"]
 
 
+@pytest.mark.parametrize(
+    "content", [b"bez frontmattera", b"\xff\xfe\xff", b"---\nid: T-0009\n---\n"], ids=repr
+)
+def test_list_skips_broken_note_with_warning(
+    store: TaskStore, tmp_path: Path, caplog: pytest.LogCaptureFixture, content: bytes
+) -> None:
+    for title in ("A", "B", "C"):
+        store.create(title)
+    (active(tmp_path) / "T-0002.md").write_bytes(content)
+
+    with caplog.at_level("WARNING", logger="jarvis"):
+        assert [task.id for task in store.list()] == ["T-0001", "T-0003"]
+
+    assert "T-0002.md" in caplog.text
+
+
+def test_list_skips_note_with_id_different_from_file_name(
+    store: TaskStore, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.create("A")
+    path = active(tmp_path) / "T-0001.md"
+    path.rename(path.with_name("T-0005.md"))
+
+    with caplog.at_level("WARNING", logger="jarvis"):
+        assert store.list() == []
+
+    assert "T-0005.md" in caplog.text
+
+
 def test_list_rejects_unknown_status(store: TaskStore) -> None:
     with pytest.raises(ValueError, match="status"):
         store.list("finished")

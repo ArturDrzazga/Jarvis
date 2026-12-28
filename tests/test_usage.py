@@ -4,6 +4,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from jarvis.usage import USAGE_FILE_NAME, UsageLog
 
 FIXED = datetime(2026, 12, 16, 10, 30, 5, tzinfo=UTC)
@@ -40,6 +42,25 @@ def test_records_are_appended(tmp_path: Path) -> None:
 
 def test_read_missing_file(tmp_path: Path) -> None:
     assert UsageLog(tmp_path / "brak").read() == []
+
+
+@pytest.mark.parametrize(
+    "broken", [b'{"component": "jar', b"\xff\xfe", b"[1, 2]", b"null"], ids=repr
+)
+def test_read_skips_broken_line_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, broken: bytes
+) -> None:
+    usage = UsageLog(tmp_path)
+    usage.record("jarvis", 1, "ok")
+    with usage.path.open("ab") as file:
+        file.write(broken + b"\n")
+    usage.record("friday", 2, "ok")
+
+    with caplog.at_level("WARNING", logger="jarvis"):
+        entries = usage.read()
+
+    assert [entry["component"] for entry in entries] == ["jarvis", "friday"]
+    assert "[2]" in caplog.text
 
 
 def test_default_clock_has_timezone(tmp_path: Path) -> None:

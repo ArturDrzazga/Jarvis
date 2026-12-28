@@ -98,7 +98,7 @@ Wyjątek: zadanie wstrzymane przez limit wywołań. Runner Fridaya zapisuje wted
 `Friday: wstrzymano, powód: limit; sesja: <id sesji lub -> …` i ustawia `blocked`. Jeśli jest to
 ostatni wpis logu (pomijając zmiany statusu), ponowne `jarvis run` zajmuje zadanie przez
 `blocked → todo → in_progress` pod tą samą blokadą i wznawia zapisaną sesję Fridaya. Każdy
-późniejszy wpis (np. notatka Artura) anuluje automatyczne wznowienie.
+późniejszy wpis (np. notatka użytkownika) anuluje automatyczne wznowienie.
 
 ### Przerwane zadania i odblokowanie
 

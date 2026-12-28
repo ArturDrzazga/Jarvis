@@ -1,6 +1,7 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1 i 2.
+Uwagi niekrytyczne z przeglądów faz 1 i 2. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
 
@@ -15,39 +16,45 @@ zadaniu:
 
 ## Runner Fridaya i recenzent
 
-- **Commit bierze wszystko (`review.py`, `git_commit`).** `git add -A` opiera się wyłącznie
+- 🟡 (14.1) **Commit bierze wszystko (`review.py`, `git_commit`).** `git add -A` opiera się wyłącznie
   na `.gitignore`. Przed `claim` nie ma sprawdzenia czystego drzewa, więc wcześniejsze zmiany
   użytkownika trafią do commita `[T-NNNN]`. Jeśli Friday zmieni `.gitignore`, pliki prywatne
   też mogą zostać zacommitowane lokalnie. Nie ma też sprawdzenia, czy bieżąca gałąź to `main`.
   Jeśli Friday sam zrobi commit, zadanie dostaje `done` z wpisem „brak zmian do commita”.
-- **Przerwanie procesu zostawia zadanie w toku (`friday.py`).** `except Exception` nie łapie
+  Zostało: ten ostatni przypadek, nowy `.gitignore` w podkatalogu, który ignoruje sam siebie,
+  oraz zmiany dodane ręcznie między limitem a wznowieniem (trafią do commita Fridaya).
+- ✅ (14.2) **Przerwanie procesu zostawia zadanie w toku (`friday.py`).** `except Exception` nie łapie
   `CancelledError` ani `KeyboardInterrupt`. Zatrzymanie `jarvis serve` w trakcie pracy
   zostawia zadanie w `in_progress` albo `review`, a API i CLI nie pozwalają go odblokować.
   Pomaga tylko ręczna edycja notatki. Po awarii w `claim` może też zostać stary plik `.lock`.
-- **`append_log` przed blokiem `try` (`friday.py`).** Błąd zapisu tuż po `claim` (np. plik
+- ✅ (14.2) **`append_log` przed blokiem `try` (`friday.py`).** Błąd zapisu tuż po `claim` (np. plik
   zablokowany na Windows) zostawia zadanie w `in_progress` bez przejścia do `blocked`.
-- **Równoczesne `run` (`api.py`).** Nic nie blokuje dwóch zadań uruchomionych naraz w tym
+- ✅ (14.1) **Równoczesne `run` (`api.py`).** Nic nie blokuje dwóch zadań uruchomionych naraz w tym
   samym `FRIDAY_WORKDIR`. Ich zmiany się mieszają, a pierwszy `APPROVED` commituje obie.
-- **Recenzent może zmieniać pliki (`review.py`).** `Bash(uv run ruff:*)` dopuszcza
+- ✅ (14.3) **Recenzent może zmieniać pliki (`review.py`).** `Bash(uv run ruff:*)` dopuszcza
   `ruff check --fix` i `ruff format`, a `git diff:*` dopuszcza `--output=<plik>`.
-- **Ograniczenia Bash są miękkie.** `uv run pytest` wykonuje dowolny kod napisany przez
+- 🟡 (14.3) **Ograniczenia Bash są miękkie.** `uv run pytest` wykonuje dowolny kod napisany przez
   Fridaya (`conftest.py`, `pyproject.toml`), także w sesji recenzenta. Edit i Write nie mają
   ograniczenia ścieżki do `cwd`. Reguły `disallowed_tools` dopasowują prefiks komendy, więc
   warianty typu `uv run --with x git …` czy `uvx` ich omijają. Blokuje je tylko to, że nie ma
   ich w `ALLOWED_TOOLS` (tryb `dontAsk`).
+  Naprawiono: Edit i Write Fridaya działają tylko w `FRIDAY_WORKDIR`, a recenzent ma zamkniętą
+  listę komend. Zostało: `pytest` wykonuje dowolny kod, a Bash Fridaya nie jest objęty hookiem.
 
 ## Odporność na uszkodzone dane
 
-- **`TaskStore.list()` przerywa całość na pierwszej uszkodzonej notatce**, np. edytowanej
+- ✅ (14.5) **`TaskStore.list()` przerywa całość na pierwszej uszkodzonej notatce**, np. edytowanej
   ręcznie w Obsidianie. Lepiej pominąć taki plik i zapisać ostrzeżenie w logu.
-- **`UsageLog.read()`**: jeden uszkodzony wiersz `usage.jsonl` (np. ucięty przy awarii) daje
+- ✅ (14.5) **`UsageLog.read()`**: jeden uszkodzony wiersz `usage.jsonl` (np. ucięty przy awarii) daje
   trwały błąd 500 na `GET /usage`.
+- Wiersz `usage.jsonl` ucięty bez znaku nowej linii skleja się z następnym wpisem, więc `read()`
+  pomija oba.
 
 ## Bezpieczeństwo konfiguracji
 
-- **Strażnik subskrypcji (`guard.py`) sprawdza tylko `ANTHROPIC_API_KEY`.** Pomija inne
+- 🟡 (14.4) **Strażnik subskrypcji (`guard.py`) sprawdza tylko `ANTHROPIC_API_KEY`.** Pomija inne
   płatne drogi: `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`
-  oraz `apiKeyHelper` i `env` w ustawieniach Claude Code.
+  oraz `apiKeyHelper` i `env` w ustawieniach Claude Code. Zostało: blok `env`.
 
 ## Drobne
 
@@ -59,7 +66,7 @@ zadaniu:
 - `tests/test_readme.py`: `split("#")` utnie argument zawierający `#`, a bloki kodu oznaczone
   innym językiem (np. `console`) nie są sprawdzane.
 - `ruff format --check` zgłasza blok kodu w `docs/agent-sdk-notes.md`.
-- W publicznych dokumentach (`docs/agent-sdk-notes.md`, `docs/task-format.md`) pada imię
+- ✅ (14.5) W publicznych dokumentach (`docs/agent-sdk-notes.md`, `docs/task-format.md`) pada imię
   właściciela. Lepiej pisać „użytkownik”.
 
 # Faza 2: głos
@@ -73,16 +80,16 @@ zadaniu:
 
 ## Rozmowa głosowa
 
-- **Whisper zmyśla tekst na szumie (`stt.py`).** Push-to-talk bez mówienia daje np. „Dzień
+- ✅ (13.3) **Whisper zmyśla tekst na szumie (`stt.py`).** Push-to-talk bez mówienia daje np. „Dzień
   dobry.” i zbędne wywołanie modelu. W próbie na sztucznym szumie `vad_filter=True` dało
   pusty tekst.
-- **Pojedynczy błąd usługi kończy `--wake` (`handsfree.py`).** Timeout albo HTTP 500 w jednej
+- ✅ (13.1) **Pojedynczy błąd usługi kończy `--wake` (`handsfree.py`).** Timeout albo HTTP 500 w jednej
   turze zamyka tryb i gubi sesję. Lepiej wypisać błąd i wrócić do nasłuchu. Trzeba wtedy też
   zamykać strumień, gdy `stream.start()` zawiedzie (`ptt.py`).
 - **Ctrl+C na Windows działa z opóźnieniem (`client.py`, `tts.py`).** W trakcie czekania na
   odpowiedź usługi przerwanie następuje dopiero po jej nadejściu (najgorzej po 600 s).
   Dotyczy też `jarvis chat`. Przy odtwarzaniu prawdopodobnie dopiero po końcu zdania.
-- **Jedna sesja `--wake` bez końca (`handsfree.py`).** Kontekst rozmowy rośnie i zużywa limit
+- ✅ (13.2) **Jedna sesja `--wake` bez końca (`handsfree.py`).** Kontekst rozmowy rośnie i zużywa limit
   subskrypcji, a reset to tylko restart.
 - **Problemy wychodzą późno (`cli.py`).** Zły token, brak mikrofonu, modelu STT lub głosu widać
   dopiero przy pierwszym użyciu, bo `/health` nie sprawdza tokenu, a modele są wczytywane
@@ -95,7 +102,7 @@ zadaniu:
 
 - `split_sentences` skleja zdanie zakończone liczbą („Mam 5.”) z następnym, więc głos startuje
   później.
-- Cisza sprzed pierwszego słowa (do 10 s) trafia do STT.
+- ✅ (13.4) Cisza sprzed pierwszego słowa (do 10 s) trafia do STT.
 - `speak_sentences` przy przerwaniu czeka na trwającą syntezę. Istotne przy przyszłym
   przerywaniu wypowiedzi.
 - `voice_benchmark.py --repeats 0` daje `AssertionError` zamiast komunikatu.

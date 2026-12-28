@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 USAGE_FILE_NAME = "usage.jsonl"
+
+logger = logging.getLogger(__name__)
 
 
 class UsageLog:
@@ -43,8 +46,31 @@ class UsageLog:
         return entry
 
     def read(self) -> list[dict[str, object]]:
-        """Wszystkie wpisy w kolejności zapisu (pusta lista, gdy pliku brak)."""
+        """Wszystkie wpisy w kolejności zapisu (pusta lista, gdy pliku brak).
+
+        Uszkodzone wiersze (np. ucięte przy awarii) są pomijane z ostrzeżeniem w logu.
+        """
         if not self.path.is_file():
             return []
-        lines = self.path.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines if line.strip()]
+        entries: list[dict[str, object]] = []
+        broken: list[int] = []
+        for number, line in enumerate(self.path.read_bytes().splitlines(), 1):
+            if not line.strip():
+                continue
+            entry = _parse_entry(line)
+            if entry is None:
+                broken.append(number)
+            else:
+                entries.append(entry)
+        if broken:
+            logger.warning("Pominięto uszkodzone wiersze %s w %s", broken, self.path.name)
+        return entries
+
+
+def _parse_entry(line: bytes) -> dict[str, object] | None:
+    """Wpis z jednego wiersza; `None`, gdy to nie jest obiekt JSON w UTF-8."""
+    try:
+        entry = json.loads(line.decode("utf-8"))
+    except ValueError:  # także błąd kodowania
+        return None
+    return entry if isinstance(entry, dict) else None

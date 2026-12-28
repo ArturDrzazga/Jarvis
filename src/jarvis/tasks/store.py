@@ -97,10 +97,18 @@ class TaskStore:
         return _read_checked(self._path(task_id))
 
     def list(self, status: str | None = None) -> builtins.list[Task]:
-        """Zwróć zadania z obu folderów posortowane po `id`, opcjonalnie tylko o danym statusie."""
+        """Zwróć zadania z obu folderów posortowane po `id`, opcjonalnie tylko o danym statusie.
+
+        Notatka, której nie da się odczytać, jest pomijana z ostrzeżeniem w logu.
+        """
         if status is not None and status not in STATUSES:
             raise ValueError(f"Nieznany status {status!r}.")
-        tasks = [_read_checked(path) for path in self._task_files()]
+        tasks = []
+        for path in self._task_files():
+            try:
+                tasks.append(_read_checked(path))
+            except (OSError, ValueError) as error:  # ValueError: także zły format i kodowanie
+                logger.warning("Pominięto notatkę zadania %s: %s", path.name, error)
         tasks.sort(key=lambda task: task.id)
         return [task for task in tasks if status is None or task.status == status]
 
