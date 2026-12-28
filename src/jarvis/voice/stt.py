@@ -31,7 +31,7 @@ class WhisperLike(Protocol):
     """To, czego używamy z `faster_whisper.WhisperModel`."""
 
     def transcribe(
-        self, audio: npt.NDArray[np.float32], language: str
+        self, audio: npt.NDArray[np.float32], language: str, vad_filter: bool
     ) -> tuple[Iterable[SegmentLike], object]: ...
 
 
@@ -65,12 +65,17 @@ class Stt:
         return cls(settings.stt_model, settings.stt_device, loader)
 
     def transcribe(self, audio: Audio) -> str:
-        """Zamień audio na tekst (język polski). Cisza daje pusty tekst."""
+        """Zamień audio na tekst (język polski). Nagranie bez mowy daje pusty tekst.
+
+        `vad_filter` wycina fragmenty bez mowy, bo Whisper zmyśla na nich zdania.
+        """
         if not audio.pcm:
             raise SttError("Brak audio do rozpoznania.")
         model = self._get_model()
         try:
-            segments, _info = model.transcribe(to_whisper_input(audio), language=LANGUAGE)
+            segments, _info = model.transcribe(
+                to_whisper_input(audio), language=LANGUAGE, vad_filter=True
+            )
             return " ".join(text for s in segments if (text := s.text.strip()))
         except (RuntimeError, ValueError, OSError) as exc:
             raise SttError(f"Nie udało się rozpoznać mowy: {exc}") from None

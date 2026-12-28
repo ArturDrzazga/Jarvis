@@ -29,9 +29,13 @@ class FakeModel:
     def __init__(self, texts: list[str]) -> None:
         self.texts = texts
         self.calls: list[tuple[Samples, str]] = []
+        self.vad_filters: list[bool] = []
 
-    def transcribe(self, audio: Samples, language: str) -> tuple[list[FakeSegment], object]:
+    def transcribe(
+        self, audio: Samples, language: str, vad_filter: bool = False
+    ) -> tuple[list[FakeSegment], object]:
         self.calls.append((audio, language))
+        self.vad_filters.append(vad_filter)
         return [FakeSegment(text) for text in self.texts], object()
 
 
@@ -57,6 +61,12 @@ def test_transcribe_uses_polish() -> None:
     make_stt(model).transcribe(AUDIO)
     assert LANGUAGE == "pl"
     assert [language for _, language in model.calls] == ["pl"]
+
+
+def test_transcribe_filters_out_non_speech() -> None:
+    model = FakeModel(["tekst"])
+    make_stt(model).transcribe(AUDIO)
+    assert model.vad_filters == [True]
 
 
 def test_transcribe_sends_float32_samples() -> None:
@@ -126,7 +136,9 @@ def test_any_load_error_has_polish_message() -> None:
 
 def test_transcription_error_has_polish_message() -> None:
     class BrokenModel:
-        def transcribe(self, audio: Samples, language: str) -> tuple[Iterator[FakeSegment], None]:
+        def transcribe(
+            self, audio: Samples, language: str, vad_filter: bool
+        ) -> tuple[Iterator[FakeSegment], None]:
             def segments() -> Iterator[FakeSegment]:
                 raise RuntimeError("zepsuty dekoder")
                 yield FakeSegment("")
@@ -184,3 +196,14 @@ def test_piper_to_whisper_round_trip() -> None:
     audio = Tts().synthesize("Utwórz zadanie testowe.")
     text = Stt.from_settings(load_settings()).transcribe(audio)
     assert "zadanie" in text.lower()
+
+
+@pytest.mark.slow
+def test_silence_and_noise_give_empty_text() -> None:
+    count = 5 * SAMPLE_RATE
+    # Na tym szumie model `small` bez `vad_filter` zmyśla „Dzień dobry.”.
+    noise = np.random.default_rng(0).normal(0, 0.01, count)
+    pcm = (noise * 32767).astype(np.int16).tobytes()
+    recognizer = Stt()
+    assert recognizer.transcribe(Audio(bytes(count * 2), SAMPLE_RATE)) == ""
+    assert recognizer.transcribe(Audio(pcm, SAMPLE_RATE)) == ""

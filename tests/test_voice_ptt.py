@@ -13,7 +13,7 @@ from jarvis import cli
 from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient, TransientError
 from jarvis.voice import ptt
 from jarvis.voice.speech import speak_sentences
-from jarvis.voice.stt import SAMPLE_RATE, SttError
+from jarvis.voice.stt import SAMPLE_RATE, Stt, SttError
 from jarvis.voice.tts import Audio, TtsError
 from jarvis.voice.vad import VadError, VadState
 
@@ -155,6 +155,19 @@ def test_nothing_heard_skips_service(text: str) -> None:
     flow = Flow(["", ""], [SPEECH], [text])
     assert flow.loop().run() is None
     assert "chat" not in flow.kinds()
+    assert ptt.NOTHING_HEARD_TEXT in flow.output
+
+
+def test_recording_without_speech_skips_service() -> None:
+    class NoSpeechModel:  # filtr VAD wyciął całe nagranie, więc nie ma fragmentów
+        def transcribe(self, audio: Any, language: str, vad_filter: bool) -> tuple[list[Any], None]:
+            return [], None
+
+    recognizer = Stt(loader=lambda name, device: NoSpeechModel())
+    flow = Flow(["", ""], [SPEECH], [])
+    flow.loop(transcribe=recognizer.transcribe).run()
+    assert "chat" not in flow.kinds()
+    assert "speak" not in flow.kinds()
     assert ptt.NOTHING_HEARD_TEXT in flow.output
 
 
