@@ -135,10 +135,10 @@ def say(
     ] = None,
 ) -> None:
     """Wypowiedz tekst lokalnym głosem (Piper), bez usługi."""
-    from jarvis.voice import tts  # import tu: synteza ładuje ciężkie biblioteki
+    from jarvis.voice import speech, tts  # import tu: synteza ładuje ciężkie biblioteki
 
     try:
-        audio = tts.Tts().synthesize(text)
+        audio = tts.Tts().synthesize(speech.clean_for_speech(text))
         if output is not None:
             audio.save_wav(output)
             typer.echo(f"Zapisano {output} ({audio.duration_s:.1f} s).")

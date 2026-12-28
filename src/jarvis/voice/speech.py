@@ -1,4 +1,4 @@
-"""Długie odpowiedzi: podział na zdania i mówienie od pierwszego zdania.
+"""Długie odpowiedzi: czyszczenie Markdownu, podział na zdania i mówienie od pierwszego zdania.
 
 Synteza kolejnego zdania biegnie w tle, gdy odtwarzane jest bieżące, więc głos startuje
 po syntezie pierwszego zdania, a nie całej odpowiedzi.
@@ -19,6 +19,105 @@ _LIST_NUMBER = re.compile(r"\d+\.")
 ABBREVIATIONS = frozenset(
     {"np.", "m.in.", "tzn.", "tj.", "tzw.", "ok.", "godz.", "ul.", "dr.", "prof.", "wg.", "ew."}
 )
+
+# Znaczniki całych linii.
+_QUOTE = re.compile(r"^\s*(?:>\s?)+")
+_FENCE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})[^`]*$")
+_RULE = re.compile(r"^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|={3,})$")
+_TABLE_RULE = re.compile(r"^(?=.*\|)[\s|:-]*-[\s|:-]*$")
+_TABLE_ROW = re.compile(r"^\s*\|.*\|")
+_HEADING = re.compile(r"^\s*#{1,6}\s+(.*?)(?:\s+#+)?\s*$")
+_BULLET = re.compile(r"^\s*[-*+•]\s+(?:\[[ xX]\]\s+)?")
+# Numer listy: do dwóch cyfr (nie rok) i bez nazwy miesiąca po nim („5. maja” to data).
+_NUMBER = re.compile(
+    r"^\s*\d{1,2}[.)]\s+(?!(?:stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia"
+    r"|września|października|listopada|grudnia)\b)",
+    re.IGNORECASE,
+)
+
+# Znaczniki wewnątrz linii.
+_INLINE_FENCE = re.compile(r"`{3,}[^`]*`{3,}")
+_IMAGE_OR_LINK = r"\[([^\[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)"
+_IMAGE = re.compile("!" + _IMAGE_OR_LINK)
+_LINK = re.compile(_IMAGE_OR_LINK)
+_WIKILINK = re.compile(r"!?\[\[([^\[\]\n]+)\]\]")
+_AUTOLINK = re.compile(r"<(?:https?://|www\.)[^>\s]+>", re.IGNORECASE)
+_URL = re.compile(r"\b(?:https?://|www\.)\S*[^\s.,;:!?…*_~)\]}>\"'”»]", re.IGNORECASE)
+_STRONG = re.compile(r"(\*{2,3}|~~)(?=\S)(.+?)(?<=\S)\1")
+_EMPHASIS = re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+)(?<=\S)\*(?![\w*])")
+_UNDERSCORE = re.compile(r"(?<!\w)(_{1,3})(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)")
+_STRAY_MARKS = re.compile(r"\*{2,}|~~|\[\[|\]\]")
+_STRAY_RULE = re.compile(r"[|:]*-{3,}[|:-]*")
+
+
+def clean_for_speech(text: str) -> str:
+    """Usuń Markdown, którego nie należy czytać na głos; zwykły tekst zostaje bez zmian.
+
+    Bloki kodu i tabele znikają w całości, z linków zostaje tekst, a goły adres to „link”.
+    """
+    lines = [_clean_inline(line) for line in _strip_blocks(text.splitlines())]
+    return "\n".join(line for line in lines if line)
+
+
+def _strip_blocks(lines: list[str]) -> list[str]:
+    """Usuń bloki kodu, tabele i separatory oraz znaczniki z początku linii."""
+    kept: list[str] = []
+    fence: str | None = None
+    in_table = False
+    for raw in lines:
+        line = _QUOTE.sub("", raw)
+        if fence is not None:
+            marker = line.strip()
+            if len(marker) >= len(fence) and set(marker) == {fence[0]}:
+                fence = None
+            continue
+        if opening := _FENCE.match(line):
+            fence = opening[1]
+        elif _TABLE_RULE.match(line):
+            # Nagłówek tabeli bez skrajnych kresek trafił już do wyniku.
+            if not in_table and kept and "|" in kept[-1]:
+                kept.pop()
+            in_table = True
+        elif _TABLE_ROW.match(line) or (in_table and "|" in line):
+            in_table = True
+        else:
+            in_table = False
+            if not _RULE.match(line):
+                kept.append(line)
+    many_numbers = sum(_NUMBER.match(line) is not None for line in kept) > 1
+    return [_strip_line_marker(line, many_numbers) for line in kept]
+
+
+def _strip_line_marker(line: str, many_numbers: bool) -> str:
+    """Usuń znacznik listy i nagłówka. Pojedyncze „3. piętro” to nie lista."""
+    line = _BULLET.sub("", line)
+    if number := _NUMBER.match(line):
+        rest = line[number.end() :]
+        if many_numbers or not rest[:1].islower():
+            line = rest
+    return _HEADING.sub(r"\1", line)
+
+
+def _clean_inline(line: str) -> str:
+    """Usuń znaczniki wewnątrz linii; adresy przed kursywą, bo mogą zawierać `_`."""
+    line = _INLINE_FENCE.sub(" ", line).replace("`", "")
+    line = _WIKILINK.sub(lambda match: _wikilink_name(match[1]), line)
+    line = _LINK.sub(r"\1", _IMAGE.sub(r"\1", line))
+    line = _URL.sub("link", _AUTOLINK.sub("link", line))
+    line = _STRONG.sub(r"\2", line)
+    line = _EMPHASIS.sub(r"\1", line)
+    line = _UNDERSCORE.sub(r"\2", line)
+    line = _STRAY_RULE.sub(" – ", _STRAY_MARKS.sub(" ", line))
+    return " ".join(line.split())
+
+
+def _wikilink_name(target: str) -> str:
+    """Nazwa z `[[...]]`: alias, a bez niego nazwa notatki bez folderu i nagłówka."""
+    path, _, alias = target.partition("|")
+    if alias.strip():
+        return alias
+    note, _, heading = path.rstrip("\\").partition("#")
+    return note.rsplit("/", maxsplit=1)[-1] or heading
 
 
 def split_sentences(text: str) -> list[str]:
@@ -47,10 +146,10 @@ def speak_sentences(
 ) -> None:
     """Wypowiedz tekst zdanie po zdaniu; następne zdanie syntezowane w tle podczas odtwarzania.
 
-    Fragment bez mowy (np. linia `---`) jest pomijany. Inny błąd syntezy lub odtwarzania
-    przerywa mówienie (wyjątek przechodzi dalej).
+    Markdown jest usuwany przed podziałem. Fragment bez mowy (np. `…`) jest pomijany. Inny błąd
+    syntezy lub odtwarzania przerywa mówienie (wyjątek przechodzi dalej).
     """
-    sentences = split_sentences(text)
+    sentences = split_sentences(clean_for_speech(text))
     if not sentences:
         return
     executor = ThreadPoolExecutor(max_workers=1)

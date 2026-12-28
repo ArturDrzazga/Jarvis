@@ -82,10 +82,6 @@ zadaniu:
 - **Ctrl+C na Windows działa z opóźnieniem (`client.py`, `tts.py`).** W trakcie czekania na
   odpowiedź usługi przerwanie następuje dopiero po jej nadejściu (najgorzej po 600 s).
   Dotyczy też `jarvis chat`. Przy odtwarzaniu prawdopodobnie dopiero po końcu zdania.
-- **Markdown jest czytany dosłownie (`speech.py`).** `**` to „gwiazdka gwiazdka”, a `[[…]]`
-  Piper traktuje jako fonemy i zniekształca tekst. Linie `***`, „```” i `|---|` też są
-  czytane (pomijane są tylko fragmenty, dla których Piper nie zwraca audio). Domyślny prompt w
-  `engine.py` zabrania Markdownu, ale model może go mimo to użyć.
 - **Jedna sesja `--wake` bez końca (`handsfree.py`).** Kontekst rozmowy rośnie i zużywa limit
   subskrypcji, a reset to tylko restart.
 - **Problemy wychodzą późno (`cli.py`).** Zły token, brak mikrofonu, modelu STT lub głosu widać

@@ -10,7 +10,7 @@ import pytest
 from jarvis import cli
 from jarvis.client import JarvisClient
 from jarvis.voice import tts
-from jarvis.voice.speech import speak_sentences, split_sentences
+from jarvis.voice.speech import clean_for_speech, speak_sentences, split_sentences
 from jarvis.voice.tts import Audio, NoSpeechError, TtsError
 
 RATE = 22050
@@ -56,6 +56,84 @@ def test_split_sentences(text: str, expected: list[str]) -> None:
 def test_split_keeps_all_words_in_order() -> None:
     text = "Raz dwa. Trzy! Cztery? Pięć… Sześć\nsiedem np. osiem."
     assert " ".join(split_sentences(text)).split() == text.split()
+
+
+# --- czyszczenie Markdownu ---
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # pogrubienia i kursywa
+        ("To **ważne** i __pilne__.", "To ważne i pilne."),
+        ("To *ważne* i _pilne_.", "To ważne i pilne."),
+        ("To ***bardzo ważne***.", "To bardzo ważne."),
+        ("**Raz *dwa* trzy**", "Raz dwa trzy"),
+        ("W **GitHub**ie ~~stare~~.", "W GitHubie stare."),
+        ("**Uwaga: bez końca", "Uwaga: bez końca"),
+        # nagłówki
+        ("# Plan\nTekst", "Plan\nTekst"),
+        ("### **Plan** ###", "Plan"),
+        # listy
+        ("- raz\n* dwa\n+ trzy\n  - cztery", "raz\ndwa\ntrzy\ncztery"),
+        ("1. Kup mleko.\n2. Wynieś śmieci.", "Kup mleko.\nWynieś śmieci."),
+        ("1) mleko\n2) chleb", "mleko\nchleb"),
+        ("- [ ] raz\n- [x] dwa", "raz\ndwa"),
+        ("> cytat", "cytat"),
+        # linki
+        ('Zobacz [stronę](https://a.pl/x_(y) "Tytuł").', "Zobacz stronę."),
+        ("![schemat](obraz.png)", "schemat"),
+        ("Notatka [[T-0001]].", "Notatka T-0001."),
+        ("[[Projekty/Jarvis#Plan]] i [[Jarvis|projekt]]", "Jarvis i projekt"),
+        # gołe adresy
+        ("Wejdź na https://a.pl/b_c_d?x=1.", "Wejdź na link."),
+        ("(www.a.pl), <https://b.pl>", "(link), link"),
+        ("[https://a.pl](https://a.pl)", "link"),
+        ("**https://a.pl**", "link"),
+        # kod
+        ("Raz.\n```python\nx = 1\n\n# y\n```\nDwa.", "Raz.\nDwa."),
+        ("Raz.\n~~~\n```\n~~~\nDwa.", "Raz.\nDwa."),
+        ("Raz.\n```\nbez końca", "Raz."),
+        ("Uruchom `jarvis voice --wake`.", "Uruchom jarvis voice --wake."),
+        # tabele i separatory
+        ("Raz.\n\n| A | B |\n|---|:-:|\n| 1 | 2 |\n\nDwa.", "Raz.\nDwa."),
+        ("Raz.\nA | B\n--- | ---\n1 | 2\nDwa.", "Raz.\nDwa."),
+        ("Raz.\n---\n***\n___\n- - -\nDwa.", "Raz.\nDwa."),
+        ("Raz --- dwa.", "Raz – dwa."),
+        ("---", ""),
+        ("", ""),
+    ],
+)
+def test_clean_for_speech(text: str, expected: str) -> None:
+    assert clean_for_speech(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Zwykłe zdanie. Drugie!",
+        "2 * 3 * 4 to 24, a -5 to mniej.",
+        "Plik test_voice_speech.py w src/jarvis.",
+        "5. maja mamy spotkanie.",
+        "5. maja wizyta.\n7. maja urlop.",
+        "2026. Dobry rok.",
+        "3. piętro, drzwi po lewej.",
+        "Język C# i tag #dom.",
+        "Biało-czerwona – flaga (nasza) [sic].",
+        "Wybierz tak | nie.",
+    ],
+)
+def test_clean_keeps_plain_text(text: str) -> None:
+    assert clean_for_speech(text) == text
+
+
+def test_markdown_does_not_reach_synthesis() -> None:
+    rec = Recorder()
+    text = "## Plan\n**Raz.**\n\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- [[Dwa]] ** x\n`|---|`"
+    speak_sentences(text, rec.synthesize, rec.play)
+    synths = [text for kind, text in rec.events if kind == "synth"]
+    assert synths[:3] == ["Plan", "Raz.", "Dwa x"]
+    assert not any(mark in s for s in synths for mark in ("**", "---", "|", "[[", "#"))
 
 
 # --- kolejność mówienia ---
@@ -149,13 +227,14 @@ def test_synthesis_error_stops_after_played_sentences() -> None:
         ("---\nRaz.", ["Raz."]),
         ("Raz.\n---", ["Raz."]),
         ("---", []),
+        ("Raz.\n…\nDwa.", ["Raz.", "Dwa."]),
     ],
 )
 def test_fragment_without_speech_is_skipped(text: str, expected: list[str]) -> None:
     played: list[str] = []
 
     def synthesize(fragment: str) -> Audio:
-        if fragment == "---":
+        if fragment in ("---", "…"):
             raise NoSpeechError("Piper nie zwrócił audio dla tego tekstu.")
         return audio_of(fragment)
 

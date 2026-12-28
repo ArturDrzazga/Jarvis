@@ -210,6 +210,12 @@ def test_say_plays(fake_say: list[Audio]) -> None:
     assert len(fake_say) == 1
 
 
+def test_say_strips_markdown(fake_say: list[Audio]) -> None:
+    result = CliRunner().invoke(app, ["say", "To **ważne**: [[Plan]]"])
+    assert result.exit_code == 0, result.output
+    assert FakeTts.texts == ["To ważne: Plan"]
+
+
 def test_say_saves_wav(fake_say: list[Audio], tmp_path: Path) -> None:
     path = tmp_path / "out.wav"
     result = CliRunner().invoke(app, ["say", "Dzień dobry", "--output", str(path)])

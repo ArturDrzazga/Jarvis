@@ -159,6 +159,9 @@ uv run jarvis voice --wake                                    # bez klawiatury
 W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Gdy Jarvis
 mówi, nasłuch jest wstrzymany, więc nie da się mu przerwać głosem.
 
+Markdown z odpowiedzi (pogrubienia, listy, linki) nie jest czytany, a bloki kodu i tabele są
+pomijane. Pełny tekst widać na ekranie.
+
 Dobór modelu i czasy działania: [`docs/voice-benchmark.md`](docs/voice-benchmark.md).
 Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
 [`docs/voice-manual-test.md`](docs/voice-manual-test.md).

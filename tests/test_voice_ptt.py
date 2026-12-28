@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from jarvis import cli
 from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient
 from jarvis.voice import ptt
+from jarvis.voice.speech import speak_sentences
 from jarvis.voice.stt import SAMPLE_RATE, SttError
 from jarvis.voice.tts import Audio, TtsError
 from jarvis.voice.vad import VadError, VadState
@@ -108,6 +109,25 @@ def test_turn_order_record_stt_chat_speak() -> None:
     assert flow.recorder.calls == ["start", "stop"]
     assert "Ty: utwórz zadanie" in flow.output
     assert "Jarvis: Utworzyłem zadanie." in flow.output
+
+
+def test_markdown_stays_on_screen_but_is_not_spoken() -> None:
+    spoken: list[str] = []
+
+    def synthesize(text: str) -> Audio:
+        spoken.append(text)
+        return SPEECH
+
+    flow = Flow(
+        keys=["", "", "koniec"],
+        recordings=[SPEECH],
+        texts=["co dziś?"],
+        replies=[{"session_id": "s1", "text": "To **ważne**: [[Plan]]", "outcome": "ok"}],
+    )
+    flow.loop(speak=lambda text: speak_sentences(text, synthesize, lambda _: None)).run()
+
+    assert spoken == ["To ważne: Plan"]
+    assert "Jarvis: To **ważne**: [[Plan]]" in flow.output
 
 
 def test_session_carries_over_between_turns() -> None:
