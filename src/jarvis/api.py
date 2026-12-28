@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.engine import ConversationEngine, Reply
 from jarvis.friday import FridayRunner, RunRefusedError, RunResult
-from jarvis.guard import ensure_subscription_only
+from jarvis.guard import api_key_helper_warning, ensure_subscription_only
 from jarvis.log import setup_logging
 from jarvis.review import Reviewer
 from jarvis.tasks import (
@@ -249,6 +249,9 @@ def serve() -> None:
     app = build_app(settings)
     ensure_port_free(settings.host, settings.port)
     setup_logging(settings.log_dir, settings.log_level)
+    if warning := api_key_helper_warning():
+        logger.warning(warning)
+        print(f"Ostrzeżenie: {warning}", file=sys.stderr)
     for task_id in TaskStore(settings.vault_dir).recover_abandoned():
         logger.warning("Zadanie %s przerwał restart usługi; status: blocked", task_id)
     uvicorn.run(app, host=settings.host, port=settings.port)

@@ -55,9 +55,11 @@ korzysta z Twojego logowania claude.ai.
 
 1. Zaloguj się raz w terminalu: uruchom `claude` i wpisz `/login`, wybierając konto z
    subskrypcją.
-2. Upewnij się, że **nie** masz ustawionego `ANTHROPIC_API_KEY` (ani w środowisku, ani w
-   `.env`). Klucz API ma pierwszeństwo przed subskrypcją, dlatego Jarvis sprawdza to przy
-   starcie i odmawia uruchomienia, gdy klucz jest ustawiony, nawet z pustą wartością.
+2. Upewnij się, że **nie** masz ustawionej żadnej z tych zmiennych (ani w środowisku, ani w
+   `.env`): `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
+   `CLAUDE_CODE_USE_VERTEX`. Mają pierwszeństwo przed subskrypcją, dlatego Jarvis sprawdza je
+   przy starcie i odmawia uruchomienia, gdy któraś jest ustawiona, nawet z pustą wartością.
+   Jeśli w `~/.claude/settings.json` jest `apiKeyHelper`, `jarvis serve` tylko ostrzega.
 
 Gdy skończy się limit subskrypcji, Jarvis odpowiada komunikatem (z godziną odnowienia, gdy jest znana), a
 zadanie Fridaya dostaje status `blocked` z powodem `limit`. Ponowne `jarvis run` wznawia tę

@@ -403,6 +403,26 @@ def test_serve_runs_uvicorn_on_configured_host(
     assert calls == [{"host": "127.0.0.1", "port": 8765}]
 
 
+def test_serve_warns_about_api_key_helper_but_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    claude_settings: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    claude_settings.write_text('{"apiKeyHelper": "x"}', encoding="utf-8")
+    started: list[object] = []
+    monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
+    monkeypatch.setattr(api, "load_settings", lambda: _settings(tmp_path, TOKEN))
+    monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    monkeypatch.setattr(api, "ensure_port_free", lambda *args: None)
+    monkeypatch.setattr(api.uvicorn, "run", lambda app, **kwargs: started.append(app))
+    api.serve()
+    assert len(started) == 1
+    assert "apiKeyHelper" in capsys.readouterr().err
+    assert "apiKeyHelper" in caplog.text
+
+
 def test_serve_recovers_abandoned_tasks_before_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
