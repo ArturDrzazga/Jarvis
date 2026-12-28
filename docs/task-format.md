@@ -100,6 +100,14 @@ ostatni wpis logu (pomijając zmiany statusu), ponowne `jarvis run` zajmuje zada
 `blocked → todo → in_progress` pod tą samą blokadą i wznawia zapisaną sesję Fridaya. Każdy
 późniejszy wpis (np. notatka Artura) anuluje automatyczne wznowienie.
 
+### Przerwane zadania i odblokowanie
+
+- Przy starcie usługi zadania w `in_progress` lub `review` dostają status `blocked` i wpis
+  `przerwane: restart usługi`, a pliki `.lock` starsze niż godzina są usuwane.
+- Zatrzymanie usługi w trakcie pracy Fridaya też daje `blocked` z wpisem o przerwaniu.
+- `jarvis task unblock <ID>` (`POST /tasks/{id}/unblock`) zmienia `blocked → todo` i dodaje wpis
+  `odblokowano zadanie`. Następne `jarvis run` zaczyna zadanie od nowa, także po limicie.
+
 ## Sekcje
 
 Treść pod frontmatterem składa się z sekcji drugiego poziomu, w tej kolejności:

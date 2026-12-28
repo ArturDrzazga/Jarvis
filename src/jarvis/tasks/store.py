@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import builtins
+import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from jarvis.tasks.model import (
@@ -23,7 +25,13 @@ TASKS_DIR = "20 Zadania"
 ACTIVE_DIR = "Aktywne"
 ARCHIVE_DIR = "Archiwum"
 CREATED_LOG_ENTRY = "utworzono zadanie"
+UNBLOCKED_LOG_ENTRY = "odblokowano zadanie"
+RESTART_LOG_ENTRY = "przerwane: restart usługi"
+UNFINISHED_STATUSES = frozenset({"in_progress", "review"})
+STALE_LOCK_AGE = timedelta(hours=1)
 SECTION_PREFIX = "## "
+
+logger = logging.getLogger(__name__)
 
 
 class TaskNotFoundError(LookupError):
@@ -127,6 +135,72 @@ class TaskStore:
         już `todo`) kończą się `TaskClaimError`. Z `resume_blocked` zadanie `blocked` też
         można zająć (`blocked → todo → in_progress`), np. po wyczerpaniu limitu.
         """
+        with self._locked(task_id):
+            task = self.get(task_id)
+            if task.status == "blocked" and resume_blocked:
+                task = self.update_status(task_id, "todo")
+            if task.status != "todo":
+                raise TaskClaimError(
+                    f"Zadania {task_id} nie można zająć: status '{task.status}', wymagany 'todo'."
+                )
+            return self.update_status(task_id, "in_progress")
+
+    def unblock(self, task_id: str) -> Task:
+        """Odblokuj zadanie: `blocked → todo`, pod tą samą blokadą co `claim`.
+
+        Wpis w logu unieważnia znacznik limitu, więc następne `run` zaczyna od nowa.
+        """
+        with self._locked(task_id):
+            status = self.get(task_id).status
+            if status != "blocked":
+                raise InvalidTransitionError(
+                    f"Zadania {task_id} nie można odblokować: status '{status}', "
+                    "wymagany 'blocked'."
+                )
+            self.append_log(task_id, UNBLOCKED_LOG_ENTRY)
+            return self.update_status(task_id, "todo")
+
+    def block_unfinished(self, task_id: str, entry: str) -> bool:
+        """Zablokuj z wpisem `entry` zadanie w `in_progress` lub `review`; inne zostaw bez zmian.
+
+        Zwraca, czy zadanie zostało zablokowane.
+        """
+        if self.get(task_id).status not in UNFINISHED_STATUSES:
+            return False
+        self.append_log(task_id, entry)
+        self.update_status(task_id, "blocked")
+        return True
+
+    def recover_abandoned(self) -> builtins.list[str]:
+        """Posprzątaj po przerwanej usłudze; wołać tylko, gdy żaden runner nie pracuje.
+
+        Zadania w toku dostają `blocked`, a pliki `.lock` starsze niż `STALE_LOCK_AGE` znikają.
+        Uszkodzona notatka lub błąd pliku daje ostrzeżenie w logu. Zwraca id zablokowanych zadań.
+        """
+        self._remove_stale_locks()
+        blocked = []
+        for task_id in sorted({path.stem for path in self._task_files()}):
+            try:
+                if self.block_unfinished(task_id, RESTART_LOG_ENTRY):
+                    blocked.append(task_id)
+            except (OSError, ValueError) as error:  # ValueError: także zły format i kodowanie
+                logger.warning("Nie sprawdzono zadania %s po restarcie: %s", task_id, error)
+        return blocked
+
+    def _remove_stale_locks(self) -> None:
+        """Usuń pliki blokady pozostawione przez przerwany proces."""
+        limit = (self._clock() - STALE_LOCK_AGE).timestamp()
+        for lock in self.active_dir.glob(".T-*.lock"):
+            try:
+                if lock.stat().st_mtime < limit:
+                    lock.unlink()
+                    logger.warning("Usunięto stary plik blokady %s", lock.name)
+            except OSError as error:
+                logger.warning("Nie usunięto pliku blokady %s: %s", lock.name, error)
+
+    @contextmanager
+    def _locked(self, task_id: str) -> Iterator[None]:
+        """Plik blokady `.<id>.lock` na czas bloku; zajęty → `TaskClaimError`."""
         self._path(task_id)
         self.active_dir.mkdir(parents=True, exist_ok=True)
         lock = self.active_dir / f".{task_id}.lock"
@@ -137,14 +211,7 @@ class TaskStore:
                 f"Zadanie {task_id} jest właśnie zajmowane (plik blokady {lock})."
             ) from None
         try:
-            task = self.get(task_id)
-            if task.status == "blocked" and resume_blocked:
-                task = self.update_status(task_id, "todo")
-            if task.status != "todo":
-                raise TaskClaimError(
-                    f"Zadania {task_id} nie można zająć: status '{task.status}', wymagany 'todo'."
-                )
-            return self.update_status(task_id, "in_progress")
+            yield
         finally:
             lock.unlink()
 

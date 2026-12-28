@@ -59,6 +59,10 @@ class JarvisClient:
         """Uruchom Fridaya: `{task_id, status, outcome, text, session_id}`."""
         return self._request("POST", f"/tasks/{task_id}/run", timeout=RUN_TIMEOUT)
 
+    def unblock_task(self, task_id: str) -> dict[str, Any]:
+        """Odblokuj zadanie (`blocked → todo`): pola frontmattera zadania."""
+        return self._request("POST", f"/tasks/{task_id}/unblock")
+
     def usage(self) -> dict[str, Any]:
         """Licznik wywołań modelu: `{calls, by_outcome, entries}`."""
         return self._request("GET", "/usage")

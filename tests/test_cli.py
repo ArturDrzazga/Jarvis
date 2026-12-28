@@ -174,6 +174,23 @@ def test_task_show_not_found(runner, use_handler) -> None:
     assert "Nie ma zadania T-0042." in result.stderr
 
 
+def test_task_unblock(runner, use_handler, requests) -> None:
+    use_handler(lambda r: httpx.Response(200, json=TASK))
+    result = runner.invoke(cli.app, ["task", "unblock", "T-0001"])
+    assert result.exit_code == 0, result.output
+    assert "T-0001: status todo" in result.stdout
+    assert requests[0].method == "POST"
+    assert requests[0].url.path == "/tasks/T-0001/unblock"
+
+
+def test_task_unblock_conflict_shows_detail(runner, use_handler) -> None:
+    detail = "Zadania T-0001 nie można odblokować: status 'todo', wymagany 'blocked'."
+    use_handler(lambda r: httpx.Response(409, json={"detail": detail}))
+    result = runner.invoke(cli.app, ["task", "unblock", "T-0001"])
+    assert result.exit_code == 1
+    assert detail in result.stderr
+
+
 # --- run ---
 
 
@@ -248,6 +265,7 @@ def _raise(exc: Exception) -> Handler:
         ["chat"],
         ["task", "list"],
         ["task", "show", "T-0001"],
+        ["task", "unblock", "T-0001"],
         ["run", "T-0001"],
         ["usage"],
     ],

@@ -78,6 +78,7 @@ OUTCOME_COMMIT_ERROR = "commit_error"
 TIMEOUT_TEXT = "Friday nie skończył w ciągu {seconds} s. Sesję przerwano."
 REJECTED_TEXT = "recenzent odrzucił zmiany {rounds} razy"
 NO_RESULT_TEXT = "Sesja Fridaya zakończyła się bez wyniku."
+INTERRUPTED_ENTRY = "Friday: przerwane: zatrzymano usługę lub anulowano zadanie"
 UNEXPECTED_TEXT = "Nieoczekiwany błąd runnera: {error}"
 LIMIT_MARK = "Friday: wstrzymano, powód: limit"
 LIMIT_ENTRY = LIMIT_MARK + "; sesja: {session}; ponowne `jarvis run` wznowi pracę"
@@ -288,17 +289,20 @@ class FridayRunner:
         paused, session = limit_pause(self.store.get(task_id))
         self._check_fn(self.workdir, self.branch, paused)
         task = self.store.claim(task_id, resume_blocked=paused)
-        if paused:
-            self.store.append_log(task_id, RESUME_ENTRY.format(session=session or NO_SESSION))
-        self.store.append_log(task_id, f"Friday: start w {self.workdir}")
-        prompt = resume_prompt(task) if paused else task_prompt(task)
-        deadline = asyncio.get_running_loop().time() + self.timeout
         try:
+            if paused:
+                self.store.append_log(task_id, RESUME_ENTRY.format(session=session or NO_SESSION))
+            self.store.append_log(task_id, f"Friday: start w {self.workdir}")
+            prompt = resume_prompt(task) if paused else task_prompt(task)
+            deadline = asyncio.get_running_loop().time() + self.timeout
             reply = await self._work(task_id, prompt, session, deadline)
             result = self._finish(task_id, reply)
             if result.status != "review" or self.reviewer is None:
                 return result
             return await self._review_loop(task, self.reviewer, reply, deadline)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            self._block_interrupted(task_id)
+            raise
         except Exception as error:
             self._block_quietly(task_id, UNEXPECTED_TEXT.format(error=error))
             raise
@@ -404,6 +408,13 @@ class FridayRunner:
             session = session_id or NO_SESSION
             self.store.append_log(task_id, LIMIT_ENTRY.format(session=session))
         return self.store.update_status(task_id, "blocked").status
+
+    def _block_interrupted(self, task_id: str) -> None:
+        """Zablokuj przerwane zadanie; już zakończone zostaje bez zmian, a własny błąd w logu."""
+        try:
+            self.store.block_unfinished(task_id, INTERRUPTED_ENTRY)
+        except Exception:
+            logger.exception("Nie udało się zablokować przerwanego zadania %s", task_id)
 
     def _block_quietly(self, task_id: str, reason: str) -> None:
         """`_block` po nieoczekiwanym wyjątku; własny błąd tylko loguje, by nie przykryć tamtego."""

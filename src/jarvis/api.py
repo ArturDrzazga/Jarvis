@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
+import socket
+import sys
 from collections import Counter
 from dataclasses import asdict
 from typing import Annotated, Any, Protocol
@@ -19,6 +22,7 @@ from jarvis.log import setup_logging
 from jarvis.review import Reviewer
 from jarvis.tasks import (
     STATUSES,
+    InvalidTransitionError,
     Task,
     TaskClaimError,
     TaskFormatError,
@@ -32,6 +36,12 @@ UNAUTHORIZED_TEXT = f"Brak lub błędny token w nagłówku {TOKEN_HEADER}."
 MISSING_TOKEN_TEXT = (
     "Brak JARVIS_LOCAL_TOKEN. Ustaw w pliku .env długi losowy ciąg, zanim uruchomisz usługę."
 )
+PORT_BUSY_TEXT = (
+    "Nie można nasłuchiwać na {host}:{port} ({error}). "
+    "Jarvis prawdopodobnie już działa albo port zajmuje inny program."
+)
+
+logger = logging.getLogger(__name__)
 
 
 class ChatEngine(Protocol):
@@ -133,6 +143,17 @@ def _protected_router(
             raise HTTPException(500, f"Uszkodzona notatka zadania: {exc}") from None
         return asdict(result)
 
+    @router.post("/tasks/{task_id}/unblock")
+    def unblock_task(task_id: str) -> dict[str, Any]:
+        """Odblokuj zadanie (`blocked → todo`)."""
+        try:
+            task = _store_call(store.unblock, task_id)
+        except TaskNotFoundError:
+            raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
+        except (InvalidTransitionError, TaskClaimError) as exc:
+            raise HTTPException(409, str(exc)) from None
+        return task_summary(task)
+
     @router.get("/usage")
     def get_usage() -> dict[str, Any]:
         """Wpisy licznika wywołań modelu i podsumowanie według wyniku."""
@@ -201,13 +222,33 @@ def build_app(settings: Settings) -> FastAPI:
     return create_app(engine, runner, store, usage, settings.local_token)
 
 
+def ensure_port_free(host: str, port: int) -> None:
+    """Zakończ program komunikatem, gdy port jest zajęty (np. działa już druga usługa)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        if sys.platform == "win32":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+        except OSError as exc:
+            raise SystemExit(PORT_BUSY_TEXT.format(host=host, port=port, error=exc)) from None
+
+
 def serve() -> None:
-    """Start usługi (`jarvis serve`): strażnik subskrypcji, konfiguracja, logi, uvicorn."""
+    """Start usługi (`jarvis serve`): strażnik, konfiguracja, logi, porzucone zadania, uvicorn.
+
+    Port jest sprawdzany przed odzyskiwaniem zadań, żeby druga, omyłkowo uruchomiona usługa nie
+    zablokowała zadania, nad którym pracuje pierwsza.
+    """
     ensure_subscription_only()
     try:
         settings = load_settings()
     except ConfigError as exc:
         raise SystemExit(str(exc)) from None
     app = build_app(settings)
+    ensure_port_free(settings.host, settings.port)
     setup_logging(settings.log_dir, settings.log_level)
+    for task_id in TaskStore(settings.vault_dir).recover_abandoned():
+        logger.warning("Zadanie %s przerwał restart usługi; status: blocked", task_id)
     uvicorn.run(app, host=settings.host, port=settings.port)

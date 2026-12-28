@@ -128,6 +128,13 @@ def task_show(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-000
         typer.echo(f"\n## {heading}\n{task.get(key) or '(brak)'}")
 
 
+@task_app.command("unblock")
+def task_unblock(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-0001.")]) -> None:
+    """Odblokuj zadanie: `blocked` → `todo`."""
+    task = _call(lambda client: client.unblock_task(task_id))
+    typer.echo(f"{task['id']}: status {task['status']}")
+
+
 @app.command()
 def run(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-0001.")]) -> None:
     """Przekaż zadanie `todo` Fridayowi i poczekaj na wynik."""

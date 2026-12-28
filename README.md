@@ -118,6 +118,7 @@ uv run jarvis chat --session <id> "A co z terminem?"          # kontynuacja rozm
 uv run jarvis task list                                       # wszystkie zadania
 uv run jarvis task list --status todo                         # zadania o danym statusie
 uv run jarvis task show T-0001                                # pełne zadanie z sekcjami
+uv run jarvis task unblock T-0001                             # odblokuj zadanie (blocked → todo)
 uv run jarvis run T-0001                                      # przekaż zadanie Fridayowi
 uv run jarvis usage                                           # licznik wywołań modelu
 ```

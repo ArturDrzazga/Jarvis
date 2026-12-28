@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -103,6 +105,7 @@ PROTECTED = [
     ("get", "/tasks/T-0001"),
     ("get", "/usage"),
     ("post", "/tasks/T-0001/run"),
+    ("post", "/tasks/T-0001/unblock"),
 ]
 
 
@@ -268,6 +271,31 @@ def test_run_task_broken_note_is_500(client: TestClient, store: TaskStore) -> No
     assert "Uszkodzona notatka" in response.json()["detail"]
 
 
+# --- /tasks/{id}/unblock ---
+
+
+def test_unblock_task(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    store.update_status(task_id, "blocked")
+    response = client.post(f"/tasks/{task_id}/unblock", headers=AUTH)
+    assert response.status_code == 200
+    assert (response.json()["id"], response.json()["status"]) == (task_id, "todo")
+    assert store.get(task_id).status == "todo"
+
+
+def test_unblock_task_not_blocked_is_409(client: TestClient, store: TaskStore) -> None:
+    task_id = _create(store)
+    response = client.post(f"/tasks/{task_id}/unblock", headers=AUTH)
+    assert response.status_code == 409
+    assert "wymagany 'blocked'" in response.json()["detail"]
+
+
+def test_unblock_unknown_task_is_404(client: TestClient) -> None:
+    response = client.post("/tasks/T-0042/unblock", headers=AUTH)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Nie ma zadania T-0042."
+
+
 # --- /usage ---
 
 
@@ -369,6 +397,47 @@ def test_serve_runs_uvicorn_on_configured_host(
     monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
     monkeypatch.setattr(api, "load_settings", lambda: _settings(tmp_path, TOKEN))
     monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    monkeypatch.setattr(api, "ensure_port_free", lambda *args: None)  # port może być zajęty
     monkeypatch.setattr(api.uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
     api.serve()
     assert calls == [{"host": "127.0.0.1", "port": 8765}]
+
+
+def test_serve_recovers_abandoned_tasks_before_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = TaskStore(tmp_path / "vault")
+    task_id = _create(store)
+    store.claim(task_id)
+    seen: list[str] = []
+    monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
+    monkeypatch.setattr(api, "load_settings", lambda: _settings(tmp_path, TOKEN))
+    monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    monkeypatch.setattr(api, "ensure_port_free", lambda *args: None)
+    monkeypatch.setattr(
+        api.uvicorn, "run", lambda app, **kwargs: seen.append(store.get(task_id).status)
+    )
+    api.serve()
+    assert seen == ["blocked"]
+
+
+def test_second_serve_does_not_touch_running_task(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = TaskStore(tmp_path / "vault")
+    task_id = _create(store)
+    before = store.claim(task_id)
+    monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
+    monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    with socket.create_server(("127.0.0.1", 0)) as running:
+        settings = replace(_settings(tmp_path, TOKEN), port=running.getsockname()[1])
+        monkeypatch.setattr(api, "load_settings", lambda: settings)
+        with pytest.raises(SystemExit, match="już działa"):
+            api.serve()
+    assert store.get(task_id) == before
+
+
+def test_free_port_is_accepted() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+    api.ensure_port_free("127.0.0.1", port)
