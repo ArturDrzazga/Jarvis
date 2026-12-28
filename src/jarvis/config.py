@@ -24,6 +24,7 @@ DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_VAD_SILENCE_MS = 800
 DEFAULT_WAKE_THRESHOLD = 0.5
+DEFAULT_SESSION_IDLE_MIN = 30
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 
 
@@ -48,6 +49,7 @@ class Settings:
     stt_device: str
     vad_silence_ms: int
     wake_threshold: float
+    session_idle_min: int
 
 
 def load_settings(
@@ -80,6 +82,7 @@ def load_settings(
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
+        session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
     )
 
 
@@ -90,6 +93,15 @@ def load_private_dir(
     """Sam katalog prywatny, bez wymagania reszty konfiguracji (np. dla `jarvis say`)."""
     values = _merge(environ if environ is not None else os.environ, env_file)
     return _private_dir(values)
+
+
+def load_session_idle_min(
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = DEFAULT_ENV_FILE,
+) -> int:
+    """Sama przerwa kończąca rozmowę, bez wymagania reszty konfiguracji."""
+    values = _merge(environ if environ is not None else os.environ, env_file)
+    return _session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN"))
 
 
 def _private_dir(values: Mapping[str, str]) -> Path:
@@ -159,6 +171,19 @@ def _wake_threshold(raw: str | None) -> float:
     if not 0 < threshold < 1:
         raise ConfigError(f"JARVIS_WAKE_THRESHOLD={raw} musi być między 0 a 1.")
     return threshold
+
+
+def _session_idle_min(raw: str | None) -> int:
+    """Sparsuj przerwę, po której zaczyna się nowa rozmowa (dodatnia liczba minut)."""
+    if not raw:
+        return DEFAULT_SESSION_IDLE_MIN
+    try:
+        idle_min = int(raw)
+    except ValueError:
+        raise ConfigError(f"JARVIS_SESSION_IDLE_MIN={raw!r} nie jest liczbą całkowitą.") from None
+    if idle_min <= 0:
+        raise ConfigError(f"JARVIS_SESSION_IDLE_MIN={idle_min} musi być większe od zera.")
+    return idle_min
 
 
 def _log_level(raw: str) -> str:

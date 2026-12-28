@@ -9,10 +9,11 @@ wypowiadana. Wszystkie zależności (nagrywanie, STT, usługa, głos) są wstrzy
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from queue import Empty, SimpleQueue
 from typing import Any, Protocol
 
+from jarvis.session import SessionIdle
 from jarvis.voice.stt import SAMPLE_RATE
 from jarvis.voice.tts import SAMPLE_WIDTH, Audio, TtsError
 from jarvis.voice.vad import VadState
@@ -120,6 +121,7 @@ class VoiceLoop:
     """Pętla push-to-talk; błędy usługi, mikrofonu, VAD i STT przerywają ją wyjątkiem.
 
     `new_detector` (jeden detektor na nagranie) włącza kończenie nagrania ciszą.
+    `idle` zaczyna nową sesję po długiej przerwie w rozmowie.
     """
 
     chat: Callable[[str, str | None], dict[str, Any]]
@@ -129,6 +131,7 @@ class VoiceLoop:
     prompt: Callable[[str], str] = input
     echo: Callable[[str], None] = print
     new_detector: Callable[[], Detector] | None = None
+    idle: SessionIdle = field(default_factory=SessionIdle)
 
     def run(self, session_id: str | None = None) -> str | None:
         """Tury do „koniec” albo końca wejścia; zwraca id ostatniej sesji."""
@@ -144,7 +147,9 @@ class VoiceLoop:
 
     def turn(self, session_id: str | None) -> str | None:
         """Jedna tura: nagranie → tekst → usługa → głos. Zwraca id sesji."""
-        reply = self.ask(self.record(), session_id)
+        audio = self.record()
+        session_id = self.idle.current(session_id)
+        reply = self.ask(audio, session_id)
         if reply is None:
             return session_id
         self.say(reply["text"])
@@ -158,6 +163,7 @@ class VoiceLoop:
             return None
         self.echo(f"Ty: {text}")
         reply = self.chat(text, session_id)
+        self.idle.touch()
         self.echo(f"Jarvis: {reply['text']}")
         return reply
 

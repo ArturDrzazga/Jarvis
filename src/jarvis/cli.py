@@ -9,8 +9,15 @@ from typing import TYPE_CHECKING, Annotated, NoReturn
 import typer
 
 from jarvis.client import ClientError, JarvisClient
-from jarvis.config import DEFAULT_ENV_FILE, ConfigError, load_private_dir, load_settings
+from jarvis.config import (
+    DEFAULT_ENV_FILE,
+    ConfigError,
+    load_private_dir,
+    load_session_idle_min,
+    load_settings,
+)
 from jarvis.guard import ensure_subscription_only
+from jarvis.session import SessionIdle
 
 if TYPE_CHECKING:
     from jarvis.voice.handsfree import HandsFreeLoop
@@ -71,15 +78,18 @@ def chat(
             if reply.get("session_id"):
                 typer.echo(f"(sesja: {reply['session_id']})", err=True)
         else:
-            _conversation(client, session)
+            _conversation(client, session, SessionIdle(load_session_idle_min()))
     except ClientError as exc:
         _fail(exc)
     finally:
         client.close()
 
 
-def _conversation(client: JarvisClient, session_id: str | None) -> None:
-    """Pętla rozmowy; pusta linia, „koniec” albo koniec wejścia kończy."""
+def _conversation(client: JarvisClient, session_id: str | None, idle: SessionIdle) -> None:
+    """Pętla rozmowy; pusta linia, „koniec” albo koniec wejścia kończy.
+
+    Po przerwie dłuższej niż limit w `idle` zaczyna się nowa sesja.
+    """
     typer.echo("Rozmowa z Jarvisem. Napisz „koniec”, aby zakończyć.")
     while True:
         try:
@@ -88,7 +98,9 @@ def _conversation(client: JarvisClient, session_id: str | None) -> None:
             return
         if not line or line.lower() in EXIT_WORDS:
             return
+        session_id = idle.current(session_id)
         reply = client.chat(line, session_id)
+        idle.touch()
         session_id = reply.get("session_id") or session_id
         typer.echo(f"Jarvis: {reply['text']}")
 
@@ -199,6 +211,7 @@ def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
         new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
+        idle=SessionIdle(load_session_idle_min()),
     )
 
 

@@ -106,6 +106,7 @@ class HandsFreeLoop:
         """Zamień nagranie na odpowiedź; gdy nic nie słychać, wróć do nasłuchu."""
         audio, self._audio = self._audio, None
         assert audio is not None  # ustawione w stanie RECORDING
+        self.session_id = self.voice.idle.current(self.session_id)
         try:
             reply = self.voice.ask(audio, self.session_id)
         except TransientError as exc:

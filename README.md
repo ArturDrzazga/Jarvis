@@ -86,6 +86,7 @@ cp .env.example .env
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
+| `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli) i `voice` zaczynają nową rozmowę | `30` |
 
 Ścieżki względne są liczone od katalogu repo. Zmienne środowiska mają pierwszeństwo przed
 `.env`. Token możesz wygenerować tak:

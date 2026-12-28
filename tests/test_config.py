@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.config import REPO_DIR, ConfigError, Settings, load_private_dir, load_settings
+from jarvis.config import (
+    REPO_DIR,
+    ConfigError,
+    Settings,
+    load_private_dir,
+    load_session_idle_min,
+    load_settings,
+)
 
 
 def _load(tmp_path: Path, **env: str) -> Settings:
@@ -28,6 +35,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.stt_device == "cpu"
     assert settings.vad_silence_ms == 800
     assert settings.wake_threshold == 0.5
+    assert settings.session_idle_min == 30
 
 
 def test_overrides(tmp_path: Path) -> None:
@@ -45,6 +53,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_STT_DEVICE="CUDA",
         JARVIS_VAD_SILENCE_MS="1200",
         JARVIS_WAKE_THRESHOLD="0.7",
+        JARVIS_SESSION_IDLE_MIN="45",
     )
     assert settings.private_dir == tmp_path / "priv"
     assert settings.log_dir == tmp_path / "logs"
@@ -58,6 +67,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.stt_device == "cuda"
     assert settings.vad_silence_ms == 1200
     assert settings.wake_threshold == 0.7
+    assert settings.session_idle_min == 45
 
 
 def test_relative_paths_resolve_from_repo(tmp_path: Path) -> None:
@@ -76,10 +86,12 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         JARVIS_STT_DEVICE="",
         JARVIS_VAD_SILENCE_MS="",
         JARVIS_WAKE_THRESHOLD="",
+        JARVIS_SESSION_IDLE_MIN="",
     )
     assert settings.port == 8765
     assert settings.vad_silence_ms == 800
     assert settings.wake_threshold == 0.5
+    assert settings.session_idle_min == 30
     assert settings.stt_model == "small"
     assert settings.stt_device == "cpu"
     assert settings.chat_model is None
@@ -157,6 +169,7 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_STT_DEVICE",
         "JARVIS_VAD_SILENCE_MS",
         "JARVIS_WAKE_THRESHOLD",
+        "JARVIS_SESSION_IDLE_MIN",
     ):
         assert f"\n{name}=" in text
 
@@ -171,6 +184,17 @@ def test_invalid_vad_silence_rejected(tmp_path: Path, silence: str) -> None:
 def test_invalid_wake_threshold_rejected(tmp_path: Path, threshold: str) -> None:
     with pytest.raises(ConfigError, match="JARVIS_WAKE_THRESHOLD"):
         _load(tmp_path, JARVIS_WAKE_THRESHOLD=threshold)
+
+
+@pytest.mark.parametrize("idle", ["abc", "0", "-5", "1.5"])
+def test_invalid_session_idle_rejected(tmp_path: Path, idle: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_SESSION_IDLE_MIN"):
+        _load(tmp_path, JARVIS_SESSION_IDLE_MIN=idle)
+
+
+def test_load_session_idle_min_does_not_need_vault() -> None:
+    assert load_session_idle_min({}, None) == 30
+    assert load_session_idle_min({"JARVIS_SESSION_IDLE_MIN": "5"}, None) == 5
 
 
 def test_rejects_unknown_stt_device(tmp_path: Path) -> None:
