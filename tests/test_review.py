@@ -131,6 +131,7 @@ def make_runner(
         timeout=timeout,
         reviewer=reviewer,
         commit_fn=commit,
+        check_fn=lambda *args: None,  # warunki startu: test_run_conditions.py
     )
 
 

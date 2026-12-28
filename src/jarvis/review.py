@@ -79,6 +79,13 @@ class Verdict:
 
 CommitFn = Callable[[Path, str], str]
 
+# Każdy `.gitignore` w repo; `icase`, bo na Windows `.GitIgnore` działa tak samo.
+GITIGNORE_PATHSPEC = ":(top,glob,icase)**/.gitignore"
+GITIGNORE_CHANGED_TEXT = (
+    "plik .gitignore został zmieniony w trakcie zadania; bez commita, "
+    "bo mogłyby do niego trafić pliki prywatne"
+)
+
 
 def load_reviewer_prompt(private_dir: Path) -> str:
     """Prompt recenzenta z `private/prompts/reviewer.md` (lub domyślny) z wymaganym formatem."""
@@ -124,16 +131,22 @@ def parse_verdict(text: str) -> bool:
 def git_commit(workdir: Path, message: str) -> str:
     """`git add -A` i commit w `workdir`; zwraca skrót commita albo `NO_CHANGES_TEXT`.
 
-    Pliki prywatne chroni `.gitignore` repozytorium. Błąd gita → `CommitError`.
+    Pliki prywatne chroni `.gitignore` repozytorium, więc jego zmiana (także nowy plik w
+    podkatalogu) → `CommitError` bez commita. Błąd gita → `CommitError`.
     """
-    if not _git(workdir, "status", "--porcelain").strip():
+    changed = run_git(
+        workdir, "status", "--porcelain", "--untracked-files=all", "--", GITIGNORE_PATHSPEC
+    )
+    if changed.strip():
+        raise CommitError(GITIGNORE_CHANGED_TEXT)
+    if not run_git(workdir, "status", "--porcelain").strip():
         return NO_CHANGES_TEXT
-    _git(workdir, "add", "-A")
-    _git(workdir, "commit", "-m", message)
-    return _git(workdir, "rev-parse", "--short", "HEAD").strip()
+    run_git(workdir, "add", "-A")
+    run_git(workdir, "commit", "-m", message)
+    return run_git(workdir, "rev-parse", "--short", "HEAD").strip()
 
 
-def _git(workdir: Path, *args: str) -> str:
+def run_git(workdir: Path, *args: str) -> str:
     """Uruchom `git` w `workdir`; niezerowy kod → `CommitError` z komunikatem gita."""
     try:
         done = subprocess.run(

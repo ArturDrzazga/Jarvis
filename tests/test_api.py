@@ -67,7 +67,14 @@ def engine() -> FakeEngine:
 
 @pytest.fixture
 def runner(store: TaskStore, usage: UsageLog, tmp_path: Path) -> FridayRunner:
-    return FridayRunner(store, usage, tmp_path, tmp_path / "private", query_fn=friday_query)
+    return FridayRunner(
+        store,
+        usage,
+        tmp_path,
+        tmp_path / "private",
+        query_fn=friday_query,
+        check_fn=lambda *args: None,  # warunki startu: test_run_conditions.py
+    )
 
 
 @pytest.fixture
@@ -333,6 +340,7 @@ def test_chat_model_reaches_only_conversation_engine(
 
         return fake
 
+    runner._check_fn = lambda *args: None
     runner._query = recording("friday")
     runner.reviewer._query = recording("reviewer")
     asyncio.run(runner.run(store.create("Zadanie").id))  # brak werdyktu → bez commita

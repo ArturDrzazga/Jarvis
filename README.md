@@ -80,6 +80,7 @@ cp .env.example .env
 | `JARVIS_PORT` | port usługi | `8765` |
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
 | `FRIDAY_WORKDIR` | repo, w którym pracuje Friday | katalog repo Jarvisa |
+| `FRIDAY_BRANCH` | gałąź, na której pracuje Friday; na innej `run` odmawia startu | `main` |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
 | `JARVIS_CHAT_MODEL` | model Claude do rozmowy (nie dla Fridaya): alias, np. `haiku` (zalecany, szybki), albo pełna nazwa; opis w `.env.example` | domyślny model SDK |
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
@@ -122,6 +123,11 @@ uv run jarvis usage                                           # licznik wywoła�
 ```
 
 Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
+
+`jarvis run` startuje tylko wtedy, gdy repo Fridaya nie ma niezacommitowanych zmian i jest na
+gałęzi `FRIDAY_BRANCH`. Naraz działa jedno zadanie. Wznowienie po limicie dopuszcza
+niezacommitowane zmiany, bo to przerwana praca Fridaya. Jeśli w trakcie zadania zmieni się
+`.gitignore`, zadanie dostaje status `blocked` i nie ma commita.
 
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
 (szczegóły w [`docs/task-format.md`](docs/task-format.md)).

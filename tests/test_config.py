@@ -29,6 +29,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.port == 8765
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR
+    assert settings.friday_branch == "main"
     assert settings.log_level == "INFO"
     assert settings.chat_model is None
     assert settings.stt_model == "small"
@@ -47,6 +48,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_PORT="9000",
         JARVIS_LOCAL_TOKEN="sekret",
         FRIDAY_WORKDIR=str(tmp_path / "work"),
+        FRIDAY_BRANCH="praca",
         JARVIS_LOG_LEVEL="debug",
         JARVIS_CHAT_MODEL="haiku",
         JARVIS_STT_MODEL="medium",
@@ -61,6 +63,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.port == 9000
     assert settings.local_token == "sekret"
     assert settings.friday_workdir == tmp_path / "work"
+    assert settings.friday_branch == "praca"
     assert settings.log_level == "DEBUG"
     assert settings.chat_model == "haiku"
     assert settings.stt_model == "medium"
@@ -81,6 +84,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         JARVIS_PORT="",
         JARVIS_LOCAL_TOKEN="",
         FRIDAY_WORKDIR="",
+        FRIDAY_BRANCH="",
         JARVIS_CHAT_MODEL="",
         JARVIS_STT_MODEL="",
         JARVIS_STT_DEVICE="",
@@ -97,6 +101,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
     assert settings.chat_model is None
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR
+    assert settings.friday_branch == "main"
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.10", "example.com", "::"])
@@ -163,6 +168,7 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_PORT",
         "JARVIS_LOCAL_TOKEN",
         "FRIDAY_WORKDIR",
+        "FRIDAY_BRANCH",
         "JARVIS_LOG_LEVEL",
         "JARVIS_CHAT_MODEL",
         "JARVIS_STT_MODEL",

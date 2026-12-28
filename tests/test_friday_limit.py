@@ -103,6 +103,7 @@ def make_runner(
         timeout=5,
         reviewer=reviewer,
         commit_fn=lambda workdir, message: "abc1234",
+        check_fn=lambda *args: None,  # warunki startu: test_run_conditions.py
     )
 
 

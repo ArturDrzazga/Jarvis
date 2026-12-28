@@ -92,7 +92,13 @@ def make_runner(
     store: TaskStore, usage: UsageLog, tmp_path: Path, query: ScriptedQuery, timeout: float = 5
 ) -> FridayRunner:
     return FridayRunner(
-        store, usage, tmp_path / "repo", tmp_path / "private", query_fn=query, timeout=timeout
+        store,
+        usage,
+        tmp_path / "repo",
+        tmp_path / "private",
+        query_fn=query,
+        timeout=timeout,
+        check_fn=lambda *args: None,  # warunki startu: test_run_conditions.py
     )
 
 

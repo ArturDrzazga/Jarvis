@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,20 +22,22 @@ from jarvis.engine import (
     Reply,
     Turn,
 )
-from jarvis.review import CommitError, CommitFn, Reviewer, git_commit
+from jarvis.review import CommitError, CommitFn, Reviewer, git_commit, run_git
 from jarvis.tasks import Task, TaskStore
 from jarvis.usage import UsageLog
 
 COMPONENT = "friday"
 PROMPT_FILE = Path("prompts") / "friday.md"
 DEFAULT_PROMPT = "Jesteś Friday, agent programistyczny. Realizujesz jedno zadanie z vaulta Jarvisa."
-RULES = (
+DEFAULT_BRANCH = "main"
+RULES_TEMPLATE = (
     "Zasady, których nie wolno złamać:\n"
-    "- Pracujesz w bieżącym repozytorium na gałęzi `main`; nie tworzysz innych gałęzi.\n"
+    "- Pracujesz w bieżącym repozytorium na gałęzi `{branch}`; nie tworzysz innych gałęzi.\n"
     "- Nie commitujesz, nie robisz `git push` ani operacji przepisujących historię "
     "(`reset --hard`, `rebase`, `commit --amend`).\n"
     "- Na końcu napisz krótkie podsumowanie zmian po polsku."
 )
+RULES = RULES_TEMPLATE.format(branch=DEFAULT_BRANCH)
 DEFAULT_TIMEOUT = 3600.0  # sekundy na całą pracę nad zadaniem (Friday i recenzent)
 MAX_REVIEW_ROUNDS = 3
 LOG_SUMMARY_LIMIT = 300
@@ -83,7 +86,47 @@ RESUME_ENTRY = "Friday: wznowienie po limicie (sesja: {session})"
 LOG_ENTRY = re.compile(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} — (.*)")
 LIMIT_SESSION = re.compile(re.escape(LIMIT_MARK) + r"; sesja: (\S+);")
 
+BUSY_TEXT = "Friday pracuje już nad {task_id}. Poczekaj, aż skończy."
+NOT_READY_TEXT = "Nie można sprawdzić repozytorium {workdir}: {error}"
+WRONG_BRANCH_TEXT = (
+    "Repozytorium {workdir} jest na gałęzi {current}, a Friday pracuje na {branch} "
+    "(FRIDAY_BRANCH). Przełącz gałąź i spróbuj ponownie."
+)
+DETACHED_HEAD = "(brak, odłączony HEAD)"
+DIRTY_TEXT = (
+    "Repozytorium {workdir} ma niezacommitowane zmiany. Zacommituj je albo odłóż "
+    "(`git stash -u`) i spróbuj ponownie."
+)
+
 logger = logging.getLogger(__name__)
+
+
+class RunRefusedError(Exception):
+    """Friday nie może teraz zacząć zadania; komunikat dla użytkownika (po polsku)."""
+
+
+CheckFn = Callable[[Path, str, bool], None]
+
+
+def check_workdir(workdir: Path, branch: str, resuming: bool) -> None:
+    """Sprawdź gałąź i czyste drzewo robocze; inaczej `RunRefusedError`.
+
+    `resuming` (wznowienie po limicie) pomija czystość drzewa: leży w nim niedokończona,
+    niezacommitowana praca Fridaya, którą wznowienie ma dokończyć.
+    """
+    try:
+        current = run_git(workdir, "branch", "--show-current").strip()
+        changes = run_git(workdir, "status", "--porcelain", "--untracked-files=normal").strip()
+    except CommitError as error:
+        raise RunRefusedError(NOT_READY_TEXT.format(workdir=workdir, error=error)) from error
+    if current != branch:
+        raise RunRefusedError(
+            WRONG_BRANCH_TEXT.format(
+                workdir=workdir, current=current or DETACHED_HEAD, branch=branch
+            )
+        )
+    if changes and not resuming:
+        raise RunRefusedError(DIRTY_TEXT.format(workdir=workdir))
 
 
 @dataclass(frozen=True)
@@ -104,11 +147,11 @@ class RunResult:
     rounds: int = 0
 
 
-def load_friday_prompt(private_dir: Path) -> str:
+def load_friday_prompt(private_dir: Path, branch: str = DEFAULT_BRANCH) -> str:
     """Prompt Fridaya z `private/prompts/friday.md` (lub domyślny) z dopisanymi zasadami."""
     path = private_dir / PROMPT_FILE
     text = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-    return f"{text or DEFAULT_PROMPT}\n\n{RULES}"
+    return f"{text or DEFAULT_PROMPT}\n\n{RULES_TEMPLATE.format(branch=branch)}"
 
 
 def build_friday_options(
@@ -197,6 +240,8 @@ class FridayRunner:
     (`commit_fn`) i `done`; `CHANGES_REQUESTED` → poprawka Fridaya, maks. `MAX_REVIEW_ROUNDS`
     rund, potem `blocked`. Limit → `blocked` ze znacznikiem w logu; ponowne `run` wznawia
     sesję Fridaya. `timeout` obejmuje całą pracę. `query_fn` w testach to atrapa.
+
+    Naraz działa jedno zadanie. Przed `claim` `check_fn` sprawdza repo i gałąź `branch`.
     """
 
     def __init__(
@@ -209,22 +254,39 @@ class FridayRunner:
         timeout: float = DEFAULT_TIMEOUT,
         reviewer: Reviewer | None = None,
         commit_fn: CommitFn = git_commit,
+        branch: str = DEFAULT_BRANCH,
+        check_fn: CheckFn = check_workdir,
     ) -> None:
         self.store = store
         self.usage = usage
         self.workdir = workdir
-        self.prompt = load_friday_prompt(private_dir)
+        self.prompt = load_friday_prompt(private_dir, branch)
+        self.branch = branch
         self.timeout = timeout
         self.reviewer = reviewer
         self._query = query_fn
         self._commit_fn = commit_fn
+        self._check_fn = check_fn
+        self._current: str | None = None  # id zadania w toku
 
     async def run(self, task_id: str) -> RunResult:
         """Wykonaj zadanie `todo` albo wznów zadanie wstrzymane przez limit.
 
-        Brak zadania lub inny status → wyjątek z `TaskStore`.
+        Brak zadania lub inny status → wyjątek z `TaskStore`. Inne zadanie w toku, zła gałąź
+        lub brudne drzewo → `RunRefusedError`, a zadanie zostaje bez zmian.
         """
+        if self._current is not None:
+            raise RunRefusedError(BUSY_TEXT.format(task_id=self._current))
+        self._current = task_id
+        try:
+            return await self._run(task_id)
+        finally:
+            self._current = None
+
+    async def _run(self, task_id: str) -> RunResult:
+        """Warunki startu, `claim` i cała praca nad zadaniem."""
         paused, session = limit_pause(self.store.get(task_id))
+        self._check_fn(self.workdir, self.branch, paused)
         task = self.store.claim(task_id, resume_blocked=paused)
         if paused:
             self.store.append_log(task_id, RESUME_ENTRY.format(session=session or NO_SESSION))

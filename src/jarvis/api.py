@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.engine import ConversationEngine, Reply
-from jarvis.friday import FridayRunner, RunResult
+from jarvis.friday import FridayRunner, RunRefusedError, RunResult
 from jarvis.guard import ensure_subscription_only
 from jarvis.log import setup_logging
 from jarvis.review import Reviewer
@@ -127,7 +127,7 @@ def _protected_router(
             result = await runner.run(task_id)
         except TaskNotFoundError:
             raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
-        except TaskClaimError as exc:
+        except (TaskClaimError, RunRefusedError) as exc:
             raise HTTPException(409, str(exc)) from None
         except TaskFormatError as exc:
             raise HTTPException(500, f"Uszkodzona notatka zadania: {exc}") from None
@@ -191,7 +191,12 @@ def build_app(settings: Settings) -> FastAPI:
     engine = ConversationEngine(store, settings.private_dir, usage, model=settings.chat_model)
     reviewer = Reviewer(usage, settings.friday_workdir, settings.private_dir)
     runner = FridayRunner(
-        store, usage, settings.friday_workdir, settings.private_dir, reviewer=reviewer
+        store,
+        usage,
+        settings.friday_workdir,
+        settings.private_dir,
+        reviewer=reviewer,
+        branch=settings.friday_branch,
     )
     return create_app(engine, runner, store, usage, settings.local_token)
 

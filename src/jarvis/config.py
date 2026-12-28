@@ -20,6 +20,7 @@ DEFAULT_LOG_DIR = "./logs"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_FRIDAY_BRANCH = "main"
 DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_VAD_SILENCE_MS = 800
@@ -43,6 +44,7 @@ class Settings:
     port: int
     local_token: str | None
     friday_workdir: Path
+    friday_branch: str
     log_level: str
     chat_model: str | None
     stt_model: str
@@ -76,6 +78,7 @@ def load_settings(
         port=_port(values.get("JARVIS_PORT")),
         local_token=values.get("JARVIS_LOCAL_TOKEN") or None,
         friday_workdir=_path(values.get("FRIDAY_WORKDIR") or str(REPO_DIR)),
+        friday_branch=values.get("FRIDAY_BRANCH") or DEFAULT_FRIDAY_BRANCH,
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
         chat_model=values.get("JARVIS_CHAT_MODEL") or None,
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,

@@ -1,0 +1,294 @@
+"""Testy warunków startu `run`: czyste drzewo, gałąź, jedno zadanie naraz, `.gitignore`."""
+
+from __future__ import annotations
+
+import asyncio
+import subprocess
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
+
+from jarvis import api
+from jarvis.api import TOKEN_HEADER, build_app, create_app
+from jarvis.config import load_settings
+from jarvis.friday import FridayRunner, RunRefusedError, load_friday_prompt
+from jarvis.review import Reviewer, Verdict
+from jarvis.tasks import Task, TaskStore
+from jarvis.usage import UsageLog
+
+NOW = datetime(2026, 12, 28, 12, 0)
+TOKEN = "sekretny-token"
+AUTH = {TOKEN_HEADER: TOKEN}
+
+
+def git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8"
+    )
+    return done.stdout
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    path = tmp_path / "gitrepo"
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    git(path, "config", "user.name", "Test")
+    git(path, "config", "user.email", "test@example.invalid")
+    (path / ".gitignore").write_text(".env\n", encoding="utf-8")
+    git(path, "add", ".gitignore")
+    git(path, "commit", "-q", "-m", "start")
+    return path
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> TaskStore:
+    return TaskStore(tmp_path / "vault", clock=lambda: NOW)
+
+
+@pytest.fixture
+def usage(tmp_path: Path) -> UsageLog:
+    return UsageLog(tmp_path / "logs")
+
+
+@pytest.fixture
+def task_id(store: TaskStore) -> str:
+    return store.create("Dodać funkcję", goal="Funkcja `add`.", criteria="- testy").id
+
+
+def result(limited: bool = False) -> ResultMessage:
+    return ResultMessage(
+        subtype="success",
+        duration_ms=1,
+        duration_api_ms=1,
+        is_error=limited,
+        num_turns=1,
+        session_id="friday-1",
+        result="API Error: 429" if limited else "Zrobione.",
+        api_error_status=429 if limited else None,
+    )
+
+
+class EditingQuery:
+    """Atrapa SDK: wykonuje `edit` (praca Fridaya na plikach) i zwraca wynik."""
+
+    def __init__(self, edit: Callable[[], Any] = lambda: None, limited: bool = False) -> None:
+        self.edit = edit
+        self.limited = limited
+        self.calls = 0
+
+    async def __call__(self, *, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        self.calls += 1
+        self.edit()
+        yield result(self.limited)
+
+
+class ApprovingReviewer(Reviewer):
+    """Recenzent, który zawsze akceptuje."""
+
+    def __init__(self) -> None:
+        pass
+
+    async def review(self, task: Task, round_no: int, deadline: float) -> Verdict:
+        return Verdict("ok", True, "WERDYKT: APPROVED", "rev-1")
+
+
+@pytest.fixture
+def make_runner(
+    store: TaskStore, usage: UsageLog, tmp_path: Path, repo: Path
+) -> Callable[..., FridayRunner]:
+    def make(query: Any, workdir: Path = repo, **kwargs: Any) -> FridayRunner:
+        return FridayRunner(
+            store,
+            usage,
+            workdir,
+            tmp_path / "private",
+            query_fn=query,
+            timeout=5,
+            reviewer=ApprovingReviewer(),
+            **kwargs,
+        )
+
+    return make
+
+
+def assert_refused(runner: FridayRunner, store: TaskStore, task_id: str, match: str) -> None:
+    """`run` odmawia, a zadanie i jego log zostają bez zmian."""
+    before = store.get(task_id)
+    with pytest.raises(RunRefusedError, match=match):
+        asyncio.run(runner.run(task_id))
+    assert store.get(task_id) == before
+
+
+# --- czyste drzewo i gałąź ---
+
+
+def test_clean_repo_on_branch_runs_and_commits(make_runner, repo, task_id) -> None:
+    query = EditingQuery(lambda: (repo / "a.py").write_text("x = 1\n", encoding="utf-8"))
+    outcome = asyncio.run(make_runner(query).run(task_id))
+    assert outcome.status == "done"
+    assert git(repo, "show", "--name-only", "--format=", "HEAD").split() == ["a.py"]
+
+
+@pytest.mark.parametrize("name", ["nowy.txt", ".gitignore"])
+def test_dirty_tree_is_refused(make_runner, store, repo, task_id, name) -> None:
+    (repo / name).write_text("zmiana\n", encoding="utf-8")
+    query = EditingQuery()
+    assert_refused(make_runner(query), store, task_id, "niezacommitowane zmiany")
+    assert query.calls == 0
+
+
+def test_untracked_files_count_despite_git_config(make_runner, store, repo, task_id) -> None:
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
+    assert_refused(make_runner(EditingQuery()), store, task_id, "niezacommitowane zmiany")
+
+
+def test_ignored_files_do_not_block(make_runner, repo, task_id) -> None:
+    (repo / ".env").write_text("X=1\n", encoding="utf-8")
+    assert asyncio.run(make_runner(EditingQuery()).run(task_id)).status == "done"
+
+
+def test_other_branch_is_refused(make_runner, store, repo, task_id) -> None:
+    git(repo, "checkout", "-q", "-b", "inna")
+    query = EditingQuery()
+    assert_refused(make_runner(query), store, task_id, "gałęzi inna, a Friday pracuje na main")
+    assert query.calls == 0
+
+
+def test_detached_head_is_refused(make_runner, store, repo, task_id) -> None:
+    git(repo, "checkout", "-q", "--detach")
+    assert_refused(make_runner(EditingQuery()), store, task_id, "odłączony HEAD")
+
+
+def test_configured_branch_is_accepted(make_runner, repo, task_id) -> None:
+    git(repo, "checkout", "-q", "-b", "praca")
+    runner = make_runner(EditingQuery(), branch="praca")
+    assert "na gałęzi `praca`" in runner.prompt
+    assert asyncio.run(runner.run(task_id)).status == "done"
+
+
+def test_folder_without_repo_is_refused(make_runner, store, tmp_path, task_id) -> None:
+    folder = tmp_path / "zwykly"
+    folder.mkdir()
+    runner = make_runner(EditingQuery(), workdir=folder)
+    assert_refused(runner, store, task_id, "Nie można sprawdzić repozytorium")
+
+
+def test_prompt_names_main_by_default(tmp_path: Path) -> None:
+    assert "na gałęzi `main`" in load_friday_prompt(tmp_path)
+
+
+# --- wznowienie po limicie ---
+
+
+def test_resume_after_limit_accepts_unfinished_work(make_runner, repo, task_id) -> None:
+    unfinished = EditingQuery(
+        lambda: (repo / "a.py").write_text("x = 1\n", encoding="utf-8"), limited=True
+    )
+    assert asyncio.run(make_runner(unfinished).run(task_id)).status == "blocked"
+
+    assert asyncio.run(make_runner(EditingQuery()).run(task_id)).status == "done"
+    assert git(repo, "show", "--name-only", "--format=", "HEAD").split() == ["a.py"]
+
+
+def test_resume_after_limit_still_checks_branch(make_runner, store, repo, task_id) -> None:
+    asyncio.run(make_runner(EditingQuery(limited=True)).run(task_id))
+    git(repo, "checkout", "-q", "-b", "inna")
+    assert_refused(make_runner(EditingQuery()), store, task_id, "gałęzi inna")
+
+
+# --- .gitignore ---
+
+
+@pytest.mark.parametrize("name", [".gitignore", "pakiet/.gitignore", "pakiet/.GitIgnore"])
+def test_gitignore_change_blocks_without_commit(make_runner, store, repo, task_id, name) -> None:
+    def edit() -> None:
+        (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text("!.env\n", encoding="utf-8")
+
+    outcome = asyncio.run(make_runner(EditingQuery(edit)).run(task_id))
+
+    assert (outcome.status, outcome.outcome) == ("blocked", "commit_error")
+    assert ".gitignore został zmieniony" in store.get(task_id).log
+    assert git(repo, "log", "--format=%s").split() == ["start"]
+    assert git(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_gitignore_removal_blocks_without_commit(make_runner, repo, task_id) -> None:
+    outcome = asyncio.run(
+        make_runner(EditingQuery(lambda: (repo / ".gitignore").unlink())).run(task_id)
+    )
+    assert outcome.status == "blocked"
+    assert git(repo, "log", "--format=%s").split() == ["start"]
+
+
+# --- API: 409 ---
+
+
+def post_run(app: Any, *task_ids: str) -> list[httpx.Response]:
+    """Równoczesne `POST /tasks/{id}/run`, wysłane w podanej kolejności."""
+
+    async def send() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            requests = (client.post(f"/tasks/{item}/run", headers=AUTH) for item in task_ids)
+            return list(await asyncio.gather(*requests))
+
+    return asyncio.run(send())
+
+
+def test_second_run_is_409_until_first_ends(make_runner, store, usage, task_id) -> None:
+    second = store.create("Drugie").id
+
+    async def slow_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        await asyncio.sleep(0.2)
+        yield result()
+
+    app = create_app(object(), make_runner(slow_query), store, usage, TOKEN)
+    responses = post_run(app, task_id, second)
+
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    [refused] = [response for response in responses if response.status_code == 409]
+    assert "Friday pracuje już nad T-" in refused.json()["detail"]
+    assert sorted(store.get(item).status for item in (task_id, second)) == ["done", "todo"]
+
+    waiting = next(item for item in (task_id, second) if store.get(item).status == "todo")
+    assert post_run(app, waiting)[0].status_code == 200
+
+
+def test_refused_run_releases_the_runner(make_runner, store, usage, repo, task_id) -> None:
+    app = create_app(object(), make_runner(EditingQuery()), store, usage, TOKEN)
+    (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
+    [refused] = post_run(app, task_id)
+    assert refused.status_code == 409
+    assert "niezacommitowane zmiany" in refused.json()["detail"]
+
+    (repo / "nowy.txt").unlink()
+    assert post_run(app, task_id)[0].status_code == 200
+
+
+def test_build_app_passes_branch_to_runner(monkeypatch, tmp_path, repo) -> None:
+    built: list[Any] = []
+    monkeypatch.setattr(api, "create_app", lambda *args: built.extend(args))
+    build_app(
+        load_settings(
+            {
+                "JARVIS_VAULT_DIR": str(tmp_path / "vault"),
+                "JARVIS_LOG_DIR": str(tmp_path / "logs"),
+                "JARVIS_PRIVATE_DIR": str(tmp_path / "private"),
+                "FRIDAY_WORKDIR": str(repo),
+                "FRIDAY_BRANCH": "praca",
+                "JARVIS_LOCAL_TOKEN": TOKEN,
+            },
+            env_file=None,
+        )
+    )
+    runner, store = built[1:3]
+    assert_refused(runner, store, store.create("Zadanie").id, "Friday pracuje na praca")
