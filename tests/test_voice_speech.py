@@ -11,7 +11,7 @@ from jarvis import cli
 from jarvis.client import JarvisClient
 from jarvis.voice import tts
 from jarvis.voice.speech import speak_sentences, split_sentences
-from jarvis.voice.tts import Audio, TtsError
+from jarvis.voice.tts import Audio, NoSpeechError, TtsError
 
 RATE = 22050
 
@@ -140,6 +140,27 @@ def test_synthesis_error_stops_after_played_sentences() -> None:
     with pytest.raises(TtsError, match="Błąd syntezy"):
         speak_sentences("Raz. Dwa. Trzy.", synthesize, lambda a: played.append(a.pcm.decode()))
     assert played == ["Raz."]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Lista:\n\n---\n\nPierwsze zadanie.", ["Lista:", "Pierwsze zadanie."]),
+        ("---\nRaz.", ["Raz."]),
+        ("Raz.\n---", ["Raz."]),
+        ("---", []),
+    ],
+)
+def test_fragment_without_speech_is_skipped(text: str, expected: list[str]) -> None:
+    played: list[str] = []
+
+    def synthesize(fragment: str) -> Audio:
+        if fragment == "---":
+            raise NoSpeechError("Piper nie zwrócił audio dla tego tekstu.")
+        return audio_of(fragment)
+
+    speak_sentences(text, synthesize, lambda a: played.append(a.pcm.decode()))
+    assert played == expected
 
 
 def test_playback_error_propagates() -> None:

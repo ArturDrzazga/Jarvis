@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from jarvis.voice.tts import Audio
+from jarvis.voice.tts import Audio, NoSpeechError
 
 # Granica zdania: znak końca zdania (opcjonalnie z cudzysłowem/nawiasem) i odstęp, albo nowa linia.
 _BOUNDARY = re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][\"'”»)\]]))\s+|\s*\n\s*")
@@ -47,7 +47,8 @@ def speak_sentences(
 ) -> None:
     """Wypowiedz tekst zdanie po zdaniu; następne zdanie syntezowane w tle podczas odtwarzania.
 
-    Błąd syntezy lub odtwarzania przerywa mówienie (wyjątek przechodzi dalej).
+    Fragment bez mowy (np. linia `---`) jest pomijany. Inny błąd syntezy lub odtwarzania
+    przerywa mówienie (wyjątek przechodzi dalej).
     """
     sentences = split_sentences(text)
     if not sentences:
@@ -56,9 +57,18 @@ def speak_sentences(
     try:
         pending: Future[Audio] = executor.submit(synthesize, sentences[0])
         for next_sentence in [*sentences[1:], None]:
-            audio = pending.result()
+            audio = _audio_or_none(pending)
             if next_sentence is not None:
                 pending = executor.submit(synthesize, next_sentence)
-            play(audio)
+            if audio is not None:
+                play(audio)
     finally:
         executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _audio_or_none(pending: Future[Audio]) -> Audio | None:
+    """Wynik syntezy; `None`, gdy fragment nie ma nic do wypowiedzenia."""
+    try:
+        return pending.result()
+    except NoSpeechError:
+        return None

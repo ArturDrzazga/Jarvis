@@ -13,7 +13,14 @@ from typer.testing import CliRunner
 
 from jarvis.cli import app
 from jarvis.voice import tts
-from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, Tts, TtsError, play_sounddevice
+from jarvis.voice.tts import (
+    DEFAULT_MODEL_PATH,
+    Audio,
+    NoSpeechError,
+    Tts,
+    TtsError,
+    play_sounddevice,
+)
 
 
 @dataclass
@@ -83,8 +90,27 @@ def test_missing_model_message(tmp_path: Path) -> None:
         engine.synthesize("tekst")
 
 
+@pytest.mark.parametrize("error", [FileNotFoundError("brak .json"), Exception("zły model")])
+def test_voice_load_error_message(model: Path, error: Exception) -> None:
+    def broken(path: Path) -> FakeVoice:
+        raise error
+
+    with pytest.raises(TtsError, match="Nie można wczytać modelu głosu.*download_models.py"):
+        Tts(model, loader=broken).synthesize("tekst")
+
+
+def test_synthesis_error_message(model: Path) -> None:
+    class BrokenVoice(FakeVoice):
+        def synthesize(self, text: str) -> list[FakeChunk]:
+            raise RuntimeError("onnx")
+
+    with pytest.raises(TtsError, match="Nie udało się zsyntezować mowy: onnx") as caught:
+        make_tts(model, BrokenVoice([])).synthesize("tekst")
+    assert not isinstance(caught.value, NoSpeechError)  # taki błąd nie może być pominięty
+
+
 def test_no_chunks_is_error(model: Path) -> None:
-    with pytest.raises(TtsError, match="nie zwrócił audio"):
+    with pytest.raises(NoSpeechError, match="nie zwrócił audio"):
         make_tts(model, FakeVoice([])).synthesize("tekst")
 
 
@@ -215,3 +241,9 @@ def test_real_piper_voice() -> None:
     assert audio.duration_s > 0.5
     samples = np.frombuffer(audio.pcm, dtype=np.int16)
     assert np.abs(samples).max() > 1000
+
+
+@pytest.mark.slow
+def test_real_piper_punctuation_has_no_speech() -> None:
+    with pytest.raises(NoSpeechError):
+        Tts().synthesize("---")

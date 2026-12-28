@@ -19,6 +19,10 @@ class TtsError(RuntimeError):
     """Błąd syntezy lub odtwarzania mowy z komunikatem po polsku."""
 
 
+class NoSpeechError(TtsError):
+    """Tekst nie ma nic do wypowiedzenia, np. sama interpunkcja."""
+
+
 class AudioChunkLike(Protocol):
     """Fragment audio zwracany przez Piper (`piper_tts.AudioChunk`)."""
 
@@ -80,12 +84,16 @@ class Tts:
         self._voice: VoiceLike | None = None
 
     def synthesize(self, text: str) -> Audio:
-        """Zamień tekst na audio. Pusty tekst lub brak modelu → `TtsError`."""
+        """Zamień tekst na audio. Pusty tekst, brak modelu lub błąd Pipera → `TtsError`."""
         if not text.strip():
-            raise TtsError("Brak tekstu do wypowiedzenia.")
-        chunks = list(self._get_voice().synthesize(text))
+            raise NoSpeechError("Brak tekstu do wypowiedzenia.")
+        voice = self._get_voice()
+        try:
+            chunks = list(voice.synthesize(text))
+        except Exception as exc:  # np. błąd onnxruntime
+            raise TtsError(f"Nie udało się zsyntezować mowy: {exc}") from None
         if not chunks:
-            raise TtsError("Piper nie zwrócił audio dla tego tekstu.")
+            raise NoSpeechError("Piper nie zwrócił audio dla tego tekstu.")
         return _join(chunks)
 
     def _get_voice(self) -> VoiceLike:
@@ -96,7 +104,13 @@ class Tts:
                     f"Brak modelu głosu {self._model_path}. "
                     "Uruchom: uv run python scripts/download_models.py"
                 )
-            self._voice = self._loader(self._model_path)
+            try:
+                self._voice = self._loader(self._model_path)
+            except Exception as exc:  # np. brak pliku `.onnx.json` albo uszkodzony model
+                raise TtsError(
+                    f"Nie można wczytać modelu głosu {self._model_path}: {exc}. Usuń pliki "
+                    "głosu z tego katalogu i uruchom: uv run python scripts/download_models.py"
+                ) from None
         return self._voice
 
 

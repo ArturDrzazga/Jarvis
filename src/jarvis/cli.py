@@ -158,7 +158,7 @@ def voice(
         bool, typer.Option("--wake", help="Bez klawiatury: czekaj na „hey Jarvis” (zawiera --vad).")
     ] = False,
 ) -> None:
-    """Rozmowa głosowa: Enter zaczyna nagranie, drugi Enter (albo cisza z --vad) je kończy."""
+    """Rozmowa głosowa: Enter zaczyna i kończy nagranie (--vad: kończy je cisza)."""
     from jarvis.voice import ptt, stt  # import tu: głos ładuje ciężkie biblioteki
     from jarvis.voice.vad import VadError
     from jarvis.voice.wake import WakeWordError

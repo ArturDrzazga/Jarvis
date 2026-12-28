@@ -1,1 +1,1 @@
-"""Głos Jarvisa: lokalne TTS i (w kolejnych zadaniach) STT."""
+"""Głos Jarvisa: lokalne TTS, STT, VAD i wake word."""

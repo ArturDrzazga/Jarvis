@@ -1,4 +1,8 @@
-# Dług techniczny po fazie 1
+# Dług techniczny
+
+Uwagi niekrytyczne z przeglądów faz 1 i 2.
+
+# Faza 1: rdzeń
 
 Uwagi niekrytyczne z przeglądu fazy 1 (zadanie 6.3). Uwagi krytyczne naprawiono w tym samym
 zadaniu:
@@ -57,3 +61,48 @@ zadaniu:
 - `ruff format --check` zgłasza blok kodu w `docs/agent-sdk-notes.md`.
 - W publicznych dokumentach (`docs/agent-sdk-notes.md`, `docs/task-format.md`) pada imię
   właściciela. Lepiej pisać „użytkownik”.
+
+# Faza 2: głos
+
+Uwagi niekrytyczne z przeglądu fazy 2 (zadanie 11.3). Uwagi krytyczne naprawiono w tym samym
+zadaniu:
+
+- Fragment bez mowy (np. linia `---`) jest pomijany. Wcześniej ucinał resztę wypowiedzi.
+- Błąd wczytania głosu Piper lub syntezy daje komunikat (`TtsError`). Wcześniej kończył
+  `jarvis voice` tracebackiem.
+
+## Rozmowa głosowa
+
+- **Whisper zmyśla tekst na szumie (`stt.py`).** Push-to-talk bez mówienia daje np. „Dzień
+  dobry.” i zbędne wywołanie modelu. W próbie na sztucznym szumie `vad_filter=True` dało
+  pusty tekst.
+- **Pojedynczy błąd usługi kończy `--wake` (`handsfree.py`).** Timeout albo HTTP 500 w jednej
+  turze zamyka tryb i gubi sesję. Lepiej wypisać błąd i wrócić do nasłuchu. Trzeba wtedy też
+  zamykać strumień, gdy `stream.start()` zawiedzie (`ptt.py`).
+- **Ctrl+C na Windows działa z opóźnieniem (`client.py`, `tts.py`).** W trakcie czekania na
+  odpowiedź usługi przerwanie następuje dopiero po jej nadejściu (najgorzej po 600 s).
+  Dotyczy też `jarvis chat`. Przy odtwarzaniu prawdopodobnie dopiero po końcu zdania.
+- **Markdown jest czytany dosłownie (`speech.py`).** `**` to „gwiazdka gwiazdka”, a `[[…]]`
+  Piper traktuje jako fonemy i zniekształca tekst. Linie `***`, „```” i `|---|` też są
+  czytane (pomijane są tylko fragmenty, dla których Piper nie zwraca audio). Domyślny prompt w
+  `engine.py` nie zabrania Markdownu.
+- **Jedna sesja `--wake` bez końca (`handsfree.py`).** Kontekst rozmowy rośnie i zużywa limit
+  subskrypcji, a reset to tylko restart.
+- **Problemy wychodzą późno (`cli.py`).** Zły token, brak mikrofonu, modelu STT lub głosu widać
+  dopiero przy pierwszym użyciu, bo `/health` nie sprawdza tokenu, a modele są wczytywane
+  leniwie.
+- **Obcy program na porcie usługi (`client.py`).** Odpowiedź 200 bez JSON daje traceback.
+- **Tryby `--vad` i `--wake` nie były sprawdzone na prawdziwym mikrofonie.** Scenariusz:
+  `docs/voice-manual-test.md`.
+
+## Drobne (głos)
+
+- `split_sentences` skleja zdanie zakończone liczbą („Mam 5.”) z następnym, więc głos startuje
+  później.
+- Cisza sprzed pierwszego słowa (do 10 s) trafia do STT.
+- `speak_sentences` przy przerwaniu czeka na trwającą syntezę. Istotne przy przyszłym
+  przerywaniu wypowiedzi.
+- `voice_benchmark.py --repeats 0` daje `AssertionError` zamiast komunikatu.
+- `download_models.py` nie sprawdza sumy kontrolnej, a `ruff format --check` zgłasza ten plik.
+- `tests/test_download_models.py` używa ogólnej nazwy w `sys.modules`.
+- `tests/test_vad.py`: dolna granica 300 ms w teście `slow` jest luźna.

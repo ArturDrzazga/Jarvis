@@ -9,7 +9,7 @@ logowania i własnej subskrypcji.
 ## Jak to działa
 
 ```
-klienci (CLI; później głos)
+klienci (CLI, głos)
         │  HTTP, tylko 127.0.0.1, token w nagłówku
         ▼
 usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
@@ -25,8 +25,9 @@ usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvi
   commitowane, po trzech odrzuceniach zadanie dostaje status `blocked`.
 - Klienci nie mają własnej logiki: wysyłają tekst do usługi i wyświetlają odpowiedź.
 
-Tryb głosowy (Piper, faster-whisper, Silero VAD, openWakeWord, wszystko lokalnie) jest w
-przygotowaniu.
+Głos działa w całości lokalnie: Piper (synteza), faster-whisper (rozpoznawanie mowy),
+Silero VAD (koniec wypowiedzi) i openWakeWord („hey Jarvis”). Nagranie nie opuszcza komputera.
+Do usługi, a z niej do modelu, trafia tylko rozpoznany tekst.
 
 ## Wymagania
 
@@ -35,6 +36,7 @@ przygotowaniu.
 - git
 - [Claude Code](https://code.claude.com/docs) i konto z subskrypcją Claude (Pro lub wyższą)
 - vault Obsidiana (zwykły folder poza repo)
+- do trybu głosowego: mikrofon i głośnik
 
 ## Instalacja
 
@@ -79,6 +81,10 @@ cp .env.example .env
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
 | `FRIDAY_WORKDIR` | repo, w którym pracuje Friday | katalog repo Jarvisa |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
+| `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
+| `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
+| `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
+| `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
 
 Ścieżki względne są liczone od katalogu repo. Zmienne środowiska mają pierwszeństwo przed
 `.env`. Token możesz wygenerować tak:
@@ -113,27 +119,49 @@ uv run jarvis run T-0001                                      # przekaż zadanie
 uv run jarvis usage                                           # licznik wywołań modelu
 ```
 
-Lokalny głos (Piper) działa bez usługi. Najpierw pobierz model:
-`uv run python scripts/download_models.py`.
+Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
+
+Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
+(szczegóły w [`docs/task-format.md`](docs/task-format.md)).
+
+## Głos
+
+Najpierw pobierz głos Piper (raz):
+
+```bash
+uv run python scripts/download_models.py
+```
+
+Model rozpoznawania mowy pobiera się sam przy pierwszym użyciu (`small` to ok. 460 MB). Oba
+trafiają do `models/`.
+
+Samo mówienie działa bez usługi:
 
 ```bash
 uv run jarvis say "Dzień dobry"                               # wypowiedz tekst
 uv run jarvis say "Dzień dobry" --output powitanie.wav        # zapisz do pliku WAV
 ```
 
-Rozmowa głosowa push-to-talk wymaga działającej usługi (`jarvis serve`) i mikrofonu:
-Enter zaczyna nagranie, drugi Enter je kończy, „koniec” wychodzi.
+Rozmowa głosowa wymaga działającej usługi (`jarvis serve`) i mikrofonu:
 
 ```bash
-uv run jarvis voice                                           # mów do Jarvisa, słuchaj odpowiedzi
+uv run jarvis voice                                           # push-to-talk
 uv run jarvis voice --vad                                     # nagranie kończy się samo po ciszy
-uv run jarvis voice --wake                                    # bez klawiatury: „hey Jarvis”, sygnał, mów
+uv run jarvis voice --wake                                    # bez klawiatury
 ```
 
-Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
+| Tryb | Początek nagrania | Koniec nagrania | Wyjście |
+|---|---|---|---|
+| `voice` | Enter | Enter | „koniec” + Enter albo Ctrl+C |
+| `voice --vad` | Enter | cisza po wypowiedzi | „koniec” + Enter albo Ctrl+C |
+| `voice --wake` | „hey Jarvis” | cisza po wypowiedzi | Ctrl+C |
 
-Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
-(szczegóły w [`docs/task-format.md`](docs/task-format.md)).
+W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Gdy Jarvis
+mówi, nasłuch jest wstrzymany, więc nie da się mu przerwać głosem.
+
+Dobór modelu i czasy działania: [`docs/voice-benchmark.md`](docs/voice-benchmark.md).
+Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
+[`docs/voice-manual-test.md`](docs/voice-manual-test.md).
 
 ## Bezpieczeństwo
 
@@ -161,3 +189,6 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 
 - [`docs/task-format.md`](docs/task-format.md): format notatki zadania i przejścia statusów
 - [`docs/agent-sdk-notes.md`](docs/agent-sdk-notes.md): notatki o Claude Agent SDK
+- [`docs/voice-benchmark.md`](docs/voice-benchmark.md): pomiary głosu i rekomendowany model
+- [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
+- [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia
