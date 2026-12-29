@@ -9,6 +9,12 @@ from typing import Any
 
 import yaml
 
+from jarvis.frontmatter import (
+    FRONTMATTER_DELIMITER,
+    FrontmatterError,
+    dump_extra,
+    split_frontmatter,
+)
 from jarvis.tasks.model import (
     DEFAULT_AGENT,
     DEFAULT_PRIORITY,
@@ -22,7 +28,6 @@ REQUIRED_FIELDS = ("id", "title", "status", "created", "updated")
 KNOWN_FIELDS = ("id", "title", "status", "agent", "priority", "created", "updated")
 ID_PATTERN = re.compile(r"T-\d{4}")
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
-FRONTMATTER_DELIMITER = "---"
 
 
 class TaskFormatError(ValueError):
@@ -40,7 +45,10 @@ def parse_task(text: str, source: str = "<tekst>") -> Task:
     `source` (np. nazwa pliku) trafia do komunikatów błędów.
     Rzuca `TaskFormatError`, gdy brakuje pola lub wartość jest niedozwolona.
     """
-    meta, body = _split_frontmatter(text, source)
+    try:
+        meta, body = split_frontmatter(text, source)
+    except FrontmatterError as error:
+        raise TaskFormatError(str(error)) from None
     for name in REQUIRED_FIELDS:
         if meta.get(name) is None:
             raise TaskFormatError(f"{source}: brak wymaganego pola '{name}'.")
@@ -72,39 +80,15 @@ def serialize_task(task: Task) -> str:
         f"priority: {_scalar(task.priority)}",
         f'created: "{task.created.isoformat()}"',
         f'updated: "{task.updated.isoformat()}"',
+        *dump_extra(task.extra),
+        FRONTMATTER_DELIMITER,
     ]
-    if task.extra:
-        extra = yaml.safe_dump(task.extra, sort_keys=False, allow_unicode=True)
-        lines.append(extra.rstrip("\n"))
-    lines.append(FRONTMATTER_DELIMITER)
     for heading, attr in SECTIONS.items():
         lines += ["", f"## {heading}"]
         content = getattr(task, attr)
         if content:
             lines += ["", content]
     return "\n".join(lines) + "\n"
-
-
-def _split_frontmatter(text: str, source: str) -> tuple[dict[str, Any], str]:
-    """Oddziel frontmatter YAML od treści notatki."""
-    lines = text.replace("\r\n", "\n").split("\n")
-    if not lines or lines[0].strip() != FRONTMATTER_DELIMITER:
-        raise TaskFormatError(f"{source}: brak frontmattera (pierwsza linia musi być '---').")
-    try:
-        end = next(
-            i for i, line in enumerate(lines[1:], 1) if line.strip() == FRONTMATTER_DELIMITER
-        )
-    except StopIteration:
-        raise TaskFormatError(f"{source}: frontmatter nie jest zamknięty linią '---'.") from None
-    try:
-        meta = yaml.safe_load("\n".join(lines[1:end]))
-    except (yaml.YAMLError, ValueError) as error:  # ValueError: np. data 2026-02-30
-        raise TaskFormatError(f"{source}: niepoprawny YAML we frontmatterze ({error}).") from None
-    if meta is None:
-        meta = {}
-    if not isinstance(meta, dict):
-        raise TaskFormatError(f"{source}: frontmatter musi być słownikiem pól.")
-    return meta, "\n".join(lines[end + 1 :])
 
 
 def _parse_sections(body: str, source: str) -> dict[str, str]:
