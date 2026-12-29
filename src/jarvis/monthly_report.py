@@ -13,7 +13,6 @@ from pathlib import Path
 
 from jarvis.frontmatter import FrontmatterError, split_frontmatter
 from jarvis.report_base import (
-    AGENTS_HEADING,
     CONVERSATIONS_HEADING,
     DAILY_DIR,
     HEADING,
@@ -22,6 +21,7 @@ from jarvis.report_base import (
     ReportError,
     ReportModel,
     ReportRefusedError,
+    section,
     write_report,
 )
 
@@ -118,7 +118,9 @@ class MonthlyReporter:
         """Czy raport miesięczny `path` ujmuje obecną treść raportów dziennych z `days`."""
         if not path.is_file():
             return False
-        marks = {_mark(day, _conversations(self.daily_dir / f"{day}.md")) for day in days}
+        marks = {
+            _mark(day, section(self.daily_dir / f"{day}.md", CONVERSATIONS_HEADING)) for day in days
+        }
         return marks <= _read(path)[0]
 
     async def _generate(self, month: str) -> Path:
@@ -126,7 +128,7 @@ class MonthlyReporter:
         reports = {d: p for d, p in sorted(self._daily_reports().items()) if _month(d) == month}
         if not reports:
             raise ReportRefusedError(NO_DAYS_TEXT.format(month=month))
-        texts = {day: _conversations(path) for day, path in reports.items()}
+        texts = {day: section(path, CONVERSATIONS_HEADING) for day, path in reports.items()}
         source = "\n\n".join(f"[{day.isoformat()}]\n{text}" for day, text in texts.items() if text)
         covered = {_mark(day, text) for day, text in texts.items()}
         path = self._path(month)
@@ -214,17 +216,6 @@ def _remove(path: Path) -> bool:
         logger.warning("Nie usunięto raportu dziennego %s: %s", path.name, error)
         return False
     return True
-
-
-def _conversations(path: Path) -> str:
-    """Treść sekcji „Rozmowy” raportu dziennego (pusta, gdy sekcji nie ma)."""
-    lines = path.read_text("utf-8", errors="replace").splitlines()
-    if CONVERSATIONS_HEADING not in lines:
-        return ""
-    lines = lines[lines.index(CONVERSATIONS_HEADING) + 1 :]
-    if AGENTS_HEADING in lines:
-        lines = lines[: lines.index(AGENTS_HEADING)]
-    return "\n".join(lines).strip()
 
 
 def _read(path: Path) -> tuple[set[str], str]:

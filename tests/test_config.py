@@ -1,5 +1,6 @@
 """Testy konfiguracji (`jarvis.config`)."""
 
+from datetime import time
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_WAKE_THRESHOLD="0.7",
         JARVIS_SESSION_IDLE_MIN="45",
         JARVIS_AWAKE_TIMEOUT_S="90",
+        JARVIS_DAILY_REPORT_TIME="7:45",
         TELEGRAM_BOT_TOKEN="123456:tajny",
         TELEGRAM_ALLOWED_USER_ID="42",
         TELEGRAM_VOICE_REPLY="True",
@@ -80,6 +82,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.wake_threshold == 0.7
     assert settings.session_idle_min == 45
     assert settings.awake_timeout_s == 90
+    assert settings.daily_report_time == time(7, 45)
     assert settings.telegram_bot_token == "123456:tajny"
     assert settings.telegram_allowed_user_id == 42
     assert settings.telegram_voice_reply is True
@@ -103,7 +106,9 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         JARVIS_VAD_SILENCE_MS="",
         JARVIS_WAKE_THRESHOLD="",
         JARVIS_SESSION_IDLE_MIN="",
+        JARVIS_DAILY_REPORT_TIME="",
     )
+    assert settings.daily_report_time == time(21, 0)
     assert settings.port == 8765
     assert settings.vad_silence_ms == 800
     assert settings.wake_threshold == 0.5
@@ -275,3 +280,9 @@ def test_secret_values_come_from_env_file_and_secret_names(tmp_path: Path) -> No
     settings = load_settings(environ=environ, env_file=env_file)
     assert settings.secret_values == {"C:/Jan Kowalski/vault", "z-pliku", "ze-srodowiska"}
     assert "z-pliku" not in repr(settings)
+
+
+@pytest.mark.parametrize("raw", ["24:00", "21", "21:60", "wieczorem"])
+def test_invalid_daily_report_time(tmp_path: Path, raw: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_DAILY_REPORT_TIME"):
+        _load(tmp_path, JARVIS_DAILY_REPORT_TIME=raw)

@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, time
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -28,6 +29,7 @@ DEFAULT_VAD_SILENCE_MS = 800
 DEFAULT_WAKE_THRESHOLD = 0.5
 DEFAULT_AWAKE_TIMEOUT_S = 60
 DEFAULT_SESSION_IDLE_MIN = 30
+DEFAULT_DAILY_REPORT_TIME = "21:00"
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 # Tylko aliasy objęte subskrypcją: `fable` i warianty `[1m]` mogą zużywać płatne kredyty.
 CHAT_MODELS = ("haiku", "sonnet", "opus")
@@ -60,6 +62,7 @@ class Settings:
     wake_threshold: float
     awake_timeout_s: int
     session_idle_min: int
+    daily_report_time: time
     telegram_bot_token: str | None = field(repr=False)
     telegram_allowed_user_id: int | None
     telegram_voice_reply: bool
@@ -99,6 +102,7 @@ def load_settings(
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
         awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
+        daily_report_time=_daily_report_time(values.get("JARVIS_DAILY_REPORT_TIME")),
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
         telegram_allowed_user_id=_telegram_user_id(values.get("TELEGRAM_ALLOWED_USER_ID")),
         telegram_voice_reply=_telegram_voice_reply(values.get("TELEGRAM_VOICE_REPLY")),
@@ -236,6 +240,16 @@ def _session_idle_min(raw: str | None) -> int:
     if idle_min <= 0:
         raise ConfigError(f"JARVIS_SESSION_IDLE_MIN={idle_min} musi być większe od zera.")
     return idle_min
+
+
+def _daily_report_time(raw: str | None) -> time:
+    """Sparsuj godzinę raportu dziennego (`GG:MM`)."""
+    try:
+        return datetime.strptime(raw or DEFAULT_DAILY_REPORT_TIME, "%H:%M").time()
+    except ValueError:
+        raise ConfigError(
+            f"JARVIS_DAILY_REPORT_TIME={raw!r} musi być godziną w formacie GG:MM, np. 21:00."
+        ) from None
 
 
 def _telegram_user_id(raw: str | None) -> int | None:

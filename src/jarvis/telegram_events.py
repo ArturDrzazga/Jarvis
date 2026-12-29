@@ -1,4 +1,4 @@
-"""Powiadomienia bota Telegram o zakończonych zadaniach (odpytywanie `GET /events`)."""
+"""Powiadomienia bota Telegram o zadaniach i raporcie dziennym (odpytywanie `GET /events`)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from jarvis.telegram_base import in_thread, split_message
 
 CURSOR_FILE_NAME = "telegram_events.txt"
 WATCH_INTERVAL_S = 10.0
+KIND_REPORT = "report"  # ta sama nazwa co w `jarvis.events` (bez importu usługi)
+REPORT_HEADER = "📋 Raport dzienny {day}"
 OUTCOME_REFUSED = "refused"  # ta sama nazwa co w `jarvis.runqueue` (bez importu usługi)
 REFUSED_HEADER = "⚠️ {task_id} nie zostało rozpoczęte"
 STATUS_HEADERS = {
@@ -27,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 class RunNotifier:
-    """Wysyła właścicielowi wyniki zadań, każdy raz, także te sprzed startu bota.
+    """Wysyła właścicielowi wyniki zadań i skróty raportów, każdy raz, także sprzed startu bota.
 
     `cursor_path` przechowuje `id` ostatniego wysłanego zdarzenia. Bez tego pliku (pierwszy
     start) bot pomija dotychczasowe zdarzenia i powiadamia dopiero o nowych.
@@ -59,7 +61,7 @@ class RunNotifier:
         except Exception as exc:  # żaden błąd nie może po cichu zakończyć powiadomień
             problem = type(exc).__name__
         if problem and problem != self._last_problem:  # trwający błąd: jeden wpis w logu
-            logger.warning("Nie udało się wysłać wyników zadań: %s", problem)
+            logger.warning("Nie udało się wysłać powiadomień: %s", problem)
         self._last_problem = problem
 
     async def _new_events(self) -> list[dict[str, Any]]:
@@ -92,7 +94,10 @@ def _read_cursor(path: Path) -> int | None:
 
 
 def event_text(event: dict[str, Any], secrets: SecretFilter) -> str:
-    """Wiadomość o wyniku bez sekretów: status, tytuł i jedno zdanie."""
+    """Wiadomość bez sekretów: status, tytuł i zdanie o zadaniu albo skrót raportu."""
+    if event.get("kind") == KIND_REPORT:
+        text = f"{REPORT_HEADER.format(day=event['day'])}\n\n{event['summary']}"
+        return split_message(secrets.clean(text))[0]
     if event["outcome"] == OUTCOME_REFUSED:
         header = REFUSED_HEADER
     else:

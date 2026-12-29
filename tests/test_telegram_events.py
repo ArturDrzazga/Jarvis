@@ -13,7 +13,7 @@ from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramNetworkError
 
-from jarvis import runqueue, telegram_events
+from jarvis import events, runqueue, telegram_events
 from jarvis.client import SERVICE_DOWN_TEXT, JarvisClient, TransientError
 from jarvis.secret_filter import SecretFilter
 from jarvis.telegram_events import RunNotifier, event_text
@@ -104,6 +104,17 @@ def _send_new(notifier: RunNotifier, session: FakeSession) -> list[str]:
 )
 def test_event_text(fields: dict[str, Any], text: str) -> None:
     assert event_text(_event(**fields), SecretFilter()) == text
+
+
+def test_report_digest_text_has_no_secrets() -> None:
+    event = {"id": 1, "kind": "report", "day": "2026-12-29", "summary": "- Hasło: kotek"}
+    text = event_text(event, SecretFilter(["kotek"]))
+    assert text.startswith("📋 Raport dzienny 2026-12-29\n\n- ")
+    assert "kotek" not in text
+
+
+def test_report_name_matches_the_service() -> None:
+    assert telegram_events.KIND_REPORT == events.KIND_REPORT
 
 
 def test_refused_name_matches_the_service() -> None:

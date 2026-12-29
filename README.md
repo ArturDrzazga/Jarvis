@@ -82,7 +82,7 @@ cp .env.example .env
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
 | `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
-| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań), `conversations/` (zapis rozmów z 35 dni) | `./logs` |
+| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań i skróty raportów), `report_schedule.json` (ostatnie raporty automatyczne), `conversations/` (zapis rozmów z 35 dni) | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
@@ -96,6 +96,7 @@ cp .env.example .env
 | `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
 | `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
+| `JARVIS_DAILY_REPORT_TIME` | godzina automatycznego raportu dziennego (`GG:MM`) | `21:00` |
 | `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
 | `TELEGRAM_ALLOWED_USER_ID` | Twoje numeryczne ID w Telegramie; bot odpowiada tylko tej osobie | — |
 | `TELEGRAM_VOICE_REPLY` | `true`: na głosówkę bot odpowiada tekstem i głosówką; `false`: samym tekstem | `false` |
@@ -152,6 +153,12 @@ Zadanie `blocked` ma powód w sekcji „Log wykonania” (`jarvis task show`). `
 zmienia je na `todo`, a następne `jarvis run` zaczyna od nowa. Najpierw zacommituj albo odłóż
 zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unblock`: samo
 `jarvis run` wznawia przerwaną sesję. Zatrzymanie usługi w trakcie zadania też daje `blocked`.
+
+Usługa sama robi raport dzienny o `JARVIS_DAILY_REPORT_TIME` i miesięczny pierwszego dnia miesiąca
+(za poprzedni). Raport dzienny zastępuje wtedy ten zrobiony wcześniej ręcznie. Jeśli usługa była
+wyłączona, po starcie nadrabia tylko ostatni zaległy raport, a starsze zrobisz komendą z `--date`.
+Po błędzie modelu próbuje ponownie co 30 minut. Rozmowy po godzinie raportu nie trafiają do niego;
+dopisze je ponowne `jarvis report daily --date`.
 
 `jarvis report daily` zapisuje w vaulcie `30 Raporty/Dzienne/YYYY-MM-DD.md`: streszczenie rozmów
 (pisze je model z `JARVIS_CHAT_MODEL`) oraz liczbę zadań zrobionych, zablokowanych i wywołań modelu.
@@ -256,7 +263,8 @@ ponownym starcie bot wysyła je jeszcze raz.
 
 Gdy Friday skończy zadanie, bot wysyła status (`done` albo `blocked`), tytuł i wynik w jednym
 zdaniu. Pisze też, gdy zadanie z kolejki nie mogło ruszyć albo przerwało je zatrzymanie usługi.
-Wyniki z czasu, gdy bot był wyłączony, przychodzą po jego starcie. Przy pierwszym uruchomieniu bot
+Po automatycznym raporcie dziennym przychodzi jego skrót: do pięciu pierwszych punktów i liczby.
+Powiadomienia z czasu, gdy bot był wyłączony, przychodzą po jego starcie. Przy pierwszym uruchomieniu bot
 pomija wcześniejsze wyniki.
 
 Głosówkę (do 10 minut) bot rozpoznaje lokalnie modelem z `JARVIS_STT_MODEL` i odpowiada tekstem,

@@ -1,11 +1,11 @@
-"""Zdarzenia usługi: wyniki zadań Fridaya w `JARVIS_LOG_DIR/events.jsonl`, dla `GET /events`."""
+"""Zdarzenia usługi (wyniki zadań, raport dzienny) w `events.jsonl`, dla `GET /events`."""
 
 from __future__ import annotations
 
 import logging
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from jarvis.jsonl import append_jsonl, read_jsonl
 from jarvis.tasks import TaskStore
 
 EVENTS_FILE_NAME = "events.jsonl"
+KIND_REPORT = "report"  # zdarzenie bez `kind` to wynik zadania
 
 SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=[A-ZĄĆĘŁŃÓŚŹŻ])")
 LIST_MARKER = re.compile(r"^(?:[-*+>]|\d+[.)])\s+")
@@ -55,15 +56,24 @@ class EventLog:
             title, status = task.title, task.status
         except (LookupError, OSError, ValueError) as error:
             logger.warning("Zdarzenie bez danych zadania %s: %s", task_id, error)
-        event = {
-            "id": self.last_id + 1,
-            "time": self._clock().isoformat(timespec="seconds"),
-            "task_id": task_id,
-            "title": title,
-            "status": status,
-            "outcome": outcome,
-            "summary": _summary(outcome, text),
-        }
+        self._append(
+            {
+                "task_id": task_id,
+                "title": title,
+                "status": status,
+                "outcome": outcome,
+                "summary": _summary(outcome, text),
+            }
+        )
+
+    def record_report(self, day: date, summary: str) -> None:
+        """Zapisz, że powstał raport dzienny za `day`; `summary` to jego skrót."""
+        self._append({"kind": KIND_REPORT, "day": day.isoformat(), "summary": summary})
+
+    def _append(self, fields: dict[str, Any]) -> None:
+        """Dopisz zdarzenie z kolejnym `id` i czasem."""
+        time = self._clock().isoformat(timespec="seconds")
+        event = {"id": self.last_id + 1, "time": time, **fields}
         try:
             append_jsonl(self.path, event)
         except OSError as error:  # zdarzenie zostaje w pamięci, więc bot i tak je dostanie

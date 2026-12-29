@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable
 from datetime import date, datetime
@@ -76,6 +77,7 @@ class DailyReporter:
         self._conversations = conversations
         self._model = ReportModel(usage, secrets, model, query_fn)
         self._clock = clock
+        self._lock = asyncio.Lock()  # raport ręczny i z harmonogramu nie piszą tego samego pliku
         self.monthly = MonthlyReporter(vault_dir, self._model, clock)
 
     async def generate(self, day: date | None = None) -> Path:
@@ -83,6 +85,10 @@ class DailyReporter:
 
         Dzień bez udanych rozmów daje raport z samą sekcją „Agenci”, bez wywołania modelu.
         """
+        async with self._lock:
+            return await self._generate(day)
+
+    async def _generate(self, day: date | None) -> Path:
         today = self._clock().date()
         day = day or today
         if day > today:

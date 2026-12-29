@@ -94,6 +94,17 @@ def build_options(system_prompt: str, model: str | None) -> ClaudeAgentOptions:
     )
 
 
+def section(path: Path, heading: str) -> str:
+    """Treść sekcji `heading` raportu dziennego (pusta, gdy sekcji nie ma)."""
+    lines = path.read_text("utf-8", errors="replace").splitlines()
+    if heading not in lines:
+        return ""
+    lines = lines[lines.index(heading) + 1 :]
+    if AGENTS_HEADING in lines:  # zawsze ostatnia sekcja
+        lines = lines[: lines.index(AGENTS_HEADING)]
+    return "\n".join(lines).strip()
+
+
 def write_report(path: Path, text: str) -> None:
     """Zapisz raport atomowo (plik tymczasowy + zamiana)."""
     path.parent.mkdir(parents=True, exist_ok=True)

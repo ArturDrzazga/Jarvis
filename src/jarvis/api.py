@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import socket
@@ -36,6 +37,7 @@ from jarvis.inbox import (
 )
 from jarvis.log import setup_logging
 from jarvis.report_base import ReportError, ReportRefusedError
+from jarvis.report_schedule import ReportScheduler
 from jarvis.reports import DailyReporter
 from jarvis.review import Reviewer
 from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
@@ -116,8 +118,12 @@ def create_app(
     conversations: ConversationLog,
     reports: DailyReporter,
     token: str,
+    scheduler: ReportScheduler | None = None,
 ) -> FastAPI:
-    """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
+    """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`.
+
+    `scheduler` działa w tle od startu do zatrzymania usługi; `None` wyłącza raporty automatyczne.
+    """
     if not token:
         raise ValueError("Token usługi nie może być pusty.")
     queue = RunQueue(
@@ -127,7 +133,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        watcher = asyncio.create_task(scheduler.watch()) if scheduler else None
         yield
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.wait([watcher])
         await queue.close()
 
     app = FastAPI(title="Jarvis", lifespan=lifespan)
@@ -204,7 +214,7 @@ def _protected_router(
 
     @router.get("/events")
     async def list_events(after: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
-        """Zakończone zadania o `id` większym niż `after` i `id` ostatniego zdarzenia."""
+        """Wyniki zadań i raporty dzienne o `id` większym niż `after`, i `id` ostatniego."""
         return {"last": events.last_id, "events": events.after(after)}
 
     @router.post("/tasks/{task_id}/unblock")
@@ -413,8 +423,18 @@ def build_app(settings: Settings) -> FastAPI:
     reports = DailyReporter(
         settings.vault_dir, store, usage, conversations, secret_filter, model=settings.chat_model
     )
+    scheduler = ReportScheduler(reports, events, settings.log_dir, settings.daily_report_time)
     return create_app(
-        engine, runner, store, inbox, usage, events, conversations, reports, settings.local_token
+        engine,
+        runner,
+        store,
+        inbox,
+        usage,
+        events,
+        conversations,
+        reports,
+        settings.local_token,
+        scheduler,
     )
 
 
