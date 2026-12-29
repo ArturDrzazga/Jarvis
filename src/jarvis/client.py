@@ -63,6 +63,23 @@ class JarvisClient:
         """Odblokuj zadanie (`blocked → todo`): pola frontmattera zadania."""
         return self._request("POST", f"/tasks/{task_id}/unblock")
 
+    def list_proposals(self, status: str | None = None) -> list[dict[str, Any]]:
+        """Propozycje z Inboxu z treścią, opcjonalnie o danym statusie."""
+        params = {"status": status} if status is not None else None
+        return self._request("GET", "/inbox", params=params)
+
+    def show_proposal(self, proposal_id: str) -> dict[str, Any]:
+        """Jedna propozycja, także rozstrzygnięta."""
+        return self._request("GET", f"/inbox/{proposal_id}")
+
+    def approve_proposal(self, proposal_id: str) -> dict[str, Any]:
+        """Zatwierdź propozycję: `{proposal, task, run}`; typ `run` czeka na koniec pracy."""
+        return self._request("POST", f"/inbox/{proposal_id}/approve", timeout=RUN_TIMEOUT)
+
+    def reject_proposal(self, proposal_id: str) -> dict[str, Any]:
+        """Odrzuć propozycję: jej pola po decyzji."""
+        return self._request("POST", f"/inbox/{proposal_id}/reject")
+
     def usage(self) -> dict[str, Any]:
         """Licznik wywołań modelu: `{calls, by_outcome, entries}`."""
         return self._request("GET", "/usage")

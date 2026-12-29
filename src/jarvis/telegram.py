@@ -1,12 +1,11 @@
-"""Bot Telegram (`jarvis telegram`): komendy, rozmowa i głosówki, tylko dla właściciela."""
+"""Bot Telegram (`jarvis telegram`): komendy, rozmowa, głosówki i Inbox, tylko dla właściciela."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import threading
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,17 +14,24 @@ from aiogram.client.session.base import BaseSession
 from aiogram.enums import ChatAction, ChatType
 from aiogram.exceptions import AiogramError, TelegramNetworkError, TelegramUnauthorizedError
 from aiogram.filters import Command, CommandStart
-from aiogram.types import BufferedInputFile, Message, TelegramObject
+from aiogram.types import BufferedInputFile, CallbackQuery, Message, TelegramObject
 from aiogram.utils.token import TokenValidationError
 from aiohttp import ClientError as HttpError
 
 from jarvis.client import ClientError
 from jarvis.session import SessionIdle
+from jarvis.telegram_base import in_thread, split_message
+from jarvis.telegram_inbox import InboxAction, InboxPanel
 from jarvis.voice.stt import SttError
 from jarvis.voice.tts import NoSpeechError, TtsError
 
 START_TEXT = "Cześć, tu Jarvis. Lista komend: /pomoc"
-HELP_TEXT = "/start – powitanie\n/pomoc – ta lista\n/nowa – nowa rozmowa"
+HELP_TEXT = (
+    "/start – powitanie\n"
+    "/pomoc – ta lista\n"
+    "/nowa – nowa rozmowa\n"
+    "/inbox – propozycje czekające na decyzję"
+)
 NEW_CONVERSATION_TEXT = "Zaczynamy nową rozmowę."
 UNKNOWN_COMMAND_TEXT = "Nie znam tej komendy. Lista komend: /pomoc"
 EMPTY_REPLY_TEXT = "Jarvis nie podał odpowiedzi. Spróbuj ponownie."
@@ -34,7 +40,6 @@ VOICE_TOO_LONG_TEXT = "Głosówka jest za długa. Limit to {minutes} minut."
 DOWNLOAD_FAILED_TEXT = "Nie udało się pobrać głosówki. Spróbuj ponownie."
 
 MAX_VOICE_S = 600  # dłuższe nagranie na długo zajęłoby procesor
-MESSAGE_LIMIT = 4096  # limit Telegrama, liczony ostrożnie w jednostkach UTF-16
 TYPING_INTERVAL_S = 4.0  # „pisze…” znika samo po 5 s
 
 BAD_TOKEN_TEXT = "Telegram odrzucił token. Sprawdź TELEGRAM_BOT_TOKEN w pliku .env."
@@ -82,80 +87,11 @@ class Conversation:
         """
         resets = self._resets
         session_id = self.idle.current(self.session_id)
-        reply = await _in_thread(lambda: chat(text, session_id))
+        reply = await in_thread(lambda: chat(text, session_id))
         if self._resets == resets:
             self.session_id = reply.get("session_id") or session_id
             self.idle.touch()
         return reply["text"]
-
-
-async def _in_thread[T](call: Callable[[], T]) -> T:
-    """Wykonaj blokujące wywołanie w wątku, który nie wstrzymuje zamknięcia programu.
-
-    `asyncio.to_thread` czekałoby po Ctrl+C na odpowiedź modelu, nawet kilka minut.
-    """
-    loop = asyncio.get_running_loop()
-    future: asyncio.Future[T] = loop.create_future()
-
-    def finish(result: T | None, error: Exception | None) -> None:
-        if future.done():  # anulowane w trakcie wywołania
-            return
-        if error is not None:
-            future.set_exception(error)
-        else:
-            future.set_result(result)  # type: ignore[arg-type]
-
-    def work() -> None:
-        result, error = None, None
-        try:
-            result = call()
-        except Exception as exc:  # przekazywany do czekającego zadania
-            error = exc
-        with suppress(RuntimeError):  # pętla już zamknięta: nikt nie czeka na wynik
-            loop.call_soon_threadsafe(finish, result, error)
-
-    threading.Thread(target=work, daemon=True).start()
-    return await future
-
-
-def split_message(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
-    """Podziel tekst na wiadomości: na granicy akapitu, linii, słowa, a na końcu twardo.
-
-    Pusty tekst daje pustą listę, bo Telegram nie przyjmuje pustych wiadomości.
-    """
-    parts: list[str] = []
-    rest = text.strip()
-    while rest:
-        fits = _fitting_length(rest, limit)
-        cut, separator = fits, ""
-        if fits < len(rest):
-            cut, separator = _cut_point(rest, fits)
-        part = rest[:cut].rstrip()
-        if part:
-            parts.append(part)
-        rest = rest[cut:]
-        if separator:
-            rest = rest.lstrip(separator)
-    return parts
-
-
-def _fitting_length(text: str, limit: int) -> int:
-    """Ile początkowych znaków mieści się w `limit` jednostkach UTF-16 (emoji zajmuje dwie)."""
-    used = 0
-    for index, char in enumerate(text):
-        used += 2 if ord(char) > 0xFFFF else 1
-        if used > limit:
-            return index
-    return len(text)
-
-
-def _cut_point(text: str, fits: int) -> tuple[int, str]:
-    """Miejsce podziału w pierwszych `fits` znakach i separator, który tam stoi."""
-    for separator in ("\n\n", "\n", " "):
-        position = text.rfind(separator, 0, fits + len(separator))
-        if position > 0:
-            return position, separator
-    return fits, ""
 
 
 async def _keep_typing(message: Message) -> None:
@@ -202,7 +138,7 @@ async def _hear(message: Message, voice: VoiceMessages) -> str | None:
     try:
         async with _typing(message):
             data = (await message.bot.download(message.voice)).read()
-            text = (await _in_thread(lambda: voice.transcribe(data))).strip()
+            text = (await in_thread(lambda: voice.transcribe(data))).strip()
     except (AiogramError, HttpError, TimeoutError) as exc:
         logger.warning("Nie udało się pobrać głosówki: %s", type(exc).__name__)
         await message.answer(DOWNLOAD_FAILED_TEXT)
@@ -220,7 +156,7 @@ async def _speak(message: Message, text: str, synthesize: Callable[[str], bytes]
     """Wyślij odpowiedź także jako głosówkę; jej tekst właściciel już dostał."""
     try:
         async with _typing(message):
-            data = await _in_thread(lambda: synthesize(text))
+            data = await in_thread(lambda: synthesize(text))
     except NoSpeechError:  # np. odpowiedź z samego kodu
         return
     except TtsError as exc:
@@ -254,9 +190,13 @@ def redirect_library_logs() -> None:
 
 
 def build_dispatcher(
-    allowed_user_id: int, conversation: Conversation, chat: ChatCall, voice: VoiceMessages
+    allowed_user_id: int,
+    conversation: Conversation,
+    chat: ChatCall,
+    voice: VoiceMessages,
+    inbox: InboxPanel,
 ) -> Dispatcher:
-    """Komendy i rozmowa za filtrem, który przepuszcza tylko właściciela w czacie prywatnym."""
+    """Komendy, rozmowa i przyciski; filtr przepuszcza tylko właściciela w czacie prywatnym."""
     dispatcher = Dispatcher()
     dispatcher.update.outer_middleware(_owner_only(allowed_user_id))
 
@@ -272,6 +212,15 @@ def build_dispatcher(
     async def new_conversation(message: Message) -> None:
         conversation.reset()
         await message.answer(NEW_CONVERSATION_TEXT)
+
+    @dispatcher.message(Command("inbox"))
+    async def show_inbox(message: Message) -> None:
+        await inbox.show_pending(message)
+
+    # Bez `conversation.lock`: przyciski działają też, gdy Jarvis pisze odpowiedź.
+    @dispatcher.callback_query(InboxAction.filter())
+    async def decide(query: CallbackQuery, callback_data: InboxAction) -> None:
+        await inbox.decide(query, callback_data)
 
     @dispatcher.message(F.text.startswith("/"))
     async def unknown_command(message: Message) -> None:
@@ -318,11 +267,20 @@ def _owner_only(
     return middleware
 
 
-async def poll(bot: Bot, dispatcher: Dispatcher) -> None:
-    """Odbieraj wiadomości przez long polling aż do zatrzymania; na końcu zamknij sesję bota."""
+async def poll(
+    bot: Bot, dispatcher: Dispatcher, watch: Callable[[], Coroutine[Any, Any, None]]
+) -> None:
+    """Odbieraj wiadomości przez long polling aż do zatrzymania; na końcu zamknij sesję bota.
+
+    `watch` działa w tle przez cały ten czas (wysyłanie nowych propozycji).
+    """
     async with bot:
         await bot.delete_webhook()  # z ustawionym webhookiem getUpdates nie działa
-        await dispatcher.start_polling(bot, close_bot_session=False)
+        watcher = asyncio.create_task(watch())
+        try:
+            await dispatcher.start_polling(bot, close_bot_session=False)
+        finally:
+            watcher.cancel()
 
 
 def run_bot(
@@ -331,20 +289,21 @@ def run_bot(
     chat: ChatCall,
     idle: SessionIdle,
     voice: VoiceMessages,
+    inbox: InboxPanel,
     session: BaseSession | None = None,
 ) -> None:
     """Uruchom bota do Ctrl+C. `session` podmienia połączenie z Telegramem w testach.
 
     `chat` wysyła wiadomość do usługi Jarvisa, `idle` wygasza rozmowę po przerwie,
-    a `voice` zamienia głosówki na tekst i odwrotnie.
+    `voice` zamienia głosówki na tekst i odwrotnie, a `inbox` obsługuje propozycje.
 
     Błędy startu zamienia na `TelegramBotError`; ich oryginalna treść jest pomijana.
     """
     redirect_library_logs()
     try:
         bot = Bot(token, session=session)
-        dispatcher = build_dispatcher(allowed_user_id, Conversation(idle=idle), chat, voice)
-        asyncio.run(poll(bot, dispatcher))
+        dispatcher = build_dispatcher(allowed_user_id, Conversation(idle=idle), chat, voice, inbox)
+        asyncio.run(poll(bot, dispatcher, lambda: inbox.watch(bot, allowed_user_id)))
     except (TokenValidationError, TelegramUnauthorizedError):
         raise TelegramBotError(BAD_TOKEN_TEXT) from None
     except TelegramNetworkError:

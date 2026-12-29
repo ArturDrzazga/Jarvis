@@ -40,6 +40,8 @@ from jarvis import cli, telegram
 from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient, TransientError
 from jarvis.log import LOGGER_NAME, TELEGRAM_LOG_FILE_NAME, close_logging, setup_logging
 from jarvis.session import SessionIdle
+from jarvis.telegram_base import MESSAGE_LIMIT
+from jarvis.telegram_inbox import InboxPanel
 from jarvis.voice import tts
 from jarvis.voice.ogg import decode_ogg, encode_ogg
 from jarvis.voice.stt import Stt, SttError
@@ -119,6 +121,19 @@ def _no_transcription(data: bytes) -> str:
 NO_VOICE = telegram.VoiceMessages(transcribe=_no_transcription)
 
 
+def no_inbox() -> InboxPanel:
+    """Inbox bez działającej usługi, dla testów, które go nie używają."""
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("brak")
+
+    return InboxPanel(JarvisClient("http://127.0.0.1:8765", "t", httpx.MockTransport(refuse)))
+
+
+async def no_watch() -> None:
+    """Zadanie w tle, które od razu się kończy."""
+
+
 class FakeChat:
     """Zapisuje wywołania `/chat`; odpowiada kolejnymi `replies` (słownik albo wyjątek)."""
 
@@ -148,7 +163,7 @@ def _feed(
     """Przepuść aktualizację przez cały tor bota i zwróć atrapę z wywołaniami."""
     session = session or FakeSession()
     dispatcher = telegram.build_dispatcher(
-        OWNER, conversation or telegram.Conversation(), chat, voice or NO_VOICE
+        OWNER, conversation or telegram.Conversation(), chat, voice or NO_VOICE, no_inbox()
     )
     asyncio.run(dispatcher.feed_update(Bot(TOKEN, session=session), update))
     return session
@@ -170,7 +185,7 @@ def test_owner_command_gets_reply(command: str, reply: str) -> None:
 
 
 def test_help_lists_every_command() -> None:
-    for command in ("/start", "/pomoc", "/nowa"):
+    for command in ("/start", "/pomoc", "/nowa", "/inbox"):
         assert command in telegram.HELP_TEXT
 
 
@@ -247,7 +262,9 @@ def test_messages_are_handled_one_at_a_time() -> None:
         return _reply(message.upper())
 
     session = FakeSession()
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), chat, NO_VOICE)
+    dispatcher = telegram.build_dispatcher(
+        OWNER, telegram.Conversation(), chat, NO_VOICE, no_inbox()
+    )
     bot = Bot(TOKEN, session=session)
 
     async def feed_both() -> None:
@@ -321,7 +338,9 @@ def test_waiting_for_model_does_not_block_exit() -> None:
         release.wait(10)
         return _reply()
 
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), chat, NO_VOICE)
+    dispatcher = telegram.build_dispatcher(
+        OWNER, telegram.Conversation(), chat, NO_VOICE, no_inbox()
+    )
     bot = Bot(TOKEN, session=FakeSession())
 
     async def interrupted() -> None:
@@ -541,7 +560,7 @@ def test_split_message(text: str, parts: list[str]) -> None:
 def test_split_counts_emoji_as_two_units() -> None:
     parts = telegram.split_message("😀" * 5000)
     assert "".join(parts) == "😀" * 5000
-    assert all(len(p.encode("utf-16-le")) // 2 <= telegram.MESSAGE_LIMIT for p in parts)
+    assert all(len(p.encode("utf-16-le")) // 2 <= MESSAGE_LIMIT for p in parts)
 
 
 # --- tylko właściciel ---
@@ -573,7 +592,9 @@ def test_owner_in_group_is_ignored() -> None:
 def _click(user_id: int) -> tuple[FakeSession, list[str]]:
     """Kliknięcie przycisku: filtr ma objąć też handlery dodane później."""
     clicks: list[str] = []
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat, NO_VOICE)
+    dispatcher = telegram.build_dispatcher(
+        OWNER, telegram.Conversation(), no_chat, NO_VOICE, no_inbox()
+    )
 
     @dispatcher.callback_query()
     async def on_click(query: Any) -> None:
@@ -610,7 +631,7 @@ def test_polling_answers_and_keeps_token_and_content_out_of_logs(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     dispatcher: Dispatcher = telegram.build_dispatcher(
-        OWNER, telegram.Conversation(), no_chat, NO_VOICE
+        OWNER, telegram.Conversation(), no_chat, NO_VOICE, no_inbox()
     )
     batches = iter([[_message("/start"), _message("/start", user_id=STRANGER)]])
 
@@ -628,7 +649,7 @@ def test_polling_answers_and_keeps_token_and_content_out_of_logs(
     session = FakeSession(respond)
     log_file = setup_logging(tmp_path, "DEBUG", file_name=TELEGRAM_LOG_FILE_NAME)
     telegram.redirect_library_logs()
-    asyncio.run(telegram.poll(Bot(TOKEN, session=session), dispatcher))
+    asyncio.run(telegram.poll(Bot(TOKEN, session=session), dispatcher, no_watch))
 
     assert isinstance(session.calls[0], DeleteWebhook)
     assert session.sent == [(OWNER, telegram.START_TEXT)]
@@ -648,7 +669,9 @@ def test_failed_reply_is_logged_without_details(tmp_path: Path) -> None:
 
     log_file = setup_logging(tmp_path)
     telegram.redirect_library_logs()
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat, NO_VOICE)
+    dispatcher = telegram.build_dispatcher(
+        OWNER, telegram.Conversation(), no_chat, NO_VOICE, no_inbox()
+    )
     bot = Bot(TOKEN, session=FakeSession(respond))
     asyncio.run(dispatcher._process_update(bot, _message("/start")))
     log = log_file.read_text(encoding="utf-8")
@@ -671,7 +694,7 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
 
     session = FakeSession(respond)
     with pytest.raises(telegram.TelegramBotError) as raised:
-        telegram.run_bot(TOKEN, OWNER, no_chat, SessionIdle(), NO_VOICE, session)
+        telegram.run_bot(TOKEN, OWNER, no_chat, SessionIdle(), NO_VOICE, no_inbox(), session)
     assert text in str(raised.value)
     assert TOKEN not in str(raised.value)
     assert session.closed
@@ -679,7 +702,9 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
 
 def test_malformed_token_is_not_revealed() -> None:
     with pytest.raises(telegram.TelegramBotError) as raised:
-        telegram.run_bot("zly-token", OWNER, no_chat, SessionIdle(), NO_VOICE, FakeSession())
+        telegram.run_bot(
+            "zly-token", OWNER, no_chat, SessionIdle(), NO_VOICE, no_inbox(), FakeSession()
+        )
     assert str(raised.value) == telegram.BAD_TOKEN_TEXT
 
 
@@ -732,11 +757,12 @@ def test_command_starts_bot(install, tmp_path: Path) -> None:
     started = install()
     result = CliRunner().invoke(cli.app, ["telegram"])
     assert result.exit_code == 0, result.output
-    [(token, user_id, chat, idle, voice)] = started
+    [(token, user_id, chat, idle, voice, inbox)] = started
     assert (token, user_id) == (TOKEN, OWNER)
     assert chat.__func__ is JarvisClient.chat
     assert isinstance(idle, SessionIdle)
     assert voice.synthesize is None
+    assert isinstance(inbox, InboxPanel)
     assert (tmp_path / TELEGRAM_LOG_FILE_NAME).exists()
     assert TOKEN not in result.output
 

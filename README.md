@@ -224,7 +224,12 @@ uv run jarvis telegram                                        # działa do Ctrl+
 
 Zwykła wiadomość trafia do Jarvisa, więc potrzebna jest też działająca usługa (`jarvis serve`).
 Rozmowa trwa do przerwy z `JARVIS_SESSION_IDLE_MIN` albo do komendy `/nowa`. Długie odpowiedzi
-przychodzą w kilku wiadomościach. Pozostałe komendy to `/start` i `/pomoc`.
+przychodzą w kilku wiadomościach. Pozostałe komendy to `/start`, `/pomoc` i `/inbox`.
+
+Nową propozycję z Inboxu bot wysyła sam, zwykle w ciągu kilkunastu sekund, z przyciskami
+✅ Zatwierdź i ❌ Odrzuć. Po kliknięciu dopisuje do wiadomości wynik. Zatwierdzenie uruchomienia
+zadania czeka na koniec pracy Fridaya. `/inbox` pokazuje wszystkie oczekujące propozycje, a po
+ponownym starcie bot wysyła je jeszcze raz.
 
 Głosówkę (do 10 minut) bot rozpoznaje lokalnie modelem z `JARVIS_STT_MODEL` i odpowiada tekstem,
 a z `TELEGRAM_VOICE_REPLY=true` także głosówką. Pierwsza głosówka po starcie trwa dłużej, bo
