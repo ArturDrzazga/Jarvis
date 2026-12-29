@@ -255,7 +255,12 @@ def telegram() -> None:
         setup_logging(settings.log_dir, settings.log_level, file_name=TELEGRAM_LOG_FILE_NAME)
         _warn_if_service_down(client)
         typer.echo("Bot Telegram działa. Ctrl+C kończy.")
-        run_bot(settings.telegram_bot_token, settings.telegram_allowed_user_id)
+        run_bot(
+            settings.telegram_bot_token,
+            settings.telegram_allowed_user_id,
+            client.chat,
+            SessionIdle(settings.session_idle_min),
+        )
     except TelegramBotError as exc:
         _fail(exc)
     except KeyboardInterrupt:

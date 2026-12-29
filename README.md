@@ -92,7 +92,7 @@ cp .env.example .env
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
 | `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
-| `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli) i `voice` zaczynają nową rozmowę | `30` |
+| `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
 | `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
 | `TELEGRAM_ALLOWED_USER_ID` | Twoje numeryczne ID w Telegramie; bot odpowiada tylko tej osobie | — |
 
@@ -218,8 +218,10 @@ portów. Wymaga `TELEGRAM_BOT_TOKEN` i `TELEGRAM_ALLOWED_USER_ID` w `.env`.
 uv run jarvis telegram                                        # działa do Ctrl+C
 ```
 
-Na razie bot zna komendy `/start`, `/pomoc` i `/nowa` (nowa rozmowa); nie prowadzi jeszcze
-rozmowy. Odpowiada wyłącznie właścicielowi w czacie prywatnym. Innych ignoruje, a w
+Zwykła wiadomość trafia do Jarvisa, więc potrzebna jest też działająca usługa (`jarvis serve`).
+Rozmowa trwa do przerwy z `JARVIS_SESSION_IDLE_MIN` albo do komendy `/nowa`. Długie odpowiedzi
+przychodzą w kilku wiadomościach. Pozostałe komendy to `/start` i `/pomoc`. Głosówek bot jeszcze
+nie obsługuje. Odpowiada wyłącznie właścicielowi w czacie prywatnym. Innych ignoruje, a w
 `telegram.log` zostaje ich ID bez treści wiadomości. Uruchamiaj tylko jednego bota naraz: drugi
 proces z tym samym tokenem powoduje błędy `TelegramConflictError` w logu.
 
