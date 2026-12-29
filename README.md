@@ -369,4 +369,5 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
 - [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md): test ręczny bota, Inboxu i raportów
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
+- [`docs/desktop-notes.md`](docs/desktop-notes.md): notatki o oknie, ikonie i tokenie aplikacji desktopowej
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia
