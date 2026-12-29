@@ -13,6 +13,7 @@ const PRIORITY_LABELS = { low: "niski", normal: "zwykły", high: "wysoki" };
 
 let openTaskId = null;
 let listRequest = 0; // odpowiedź na starsze żądanie nie nadpisuje nowszej listy
+let taskRequest = 0; // to samo dla szczegółów, także przy dwóch żądaniach o jedno zadanie
 
 // --- lista ---
 
@@ -76,6 +77,7 @@ function markRows() {
 
 /** Pobierz zadanie i pokaż je z logiem; `notice` to komunikat po wykonanej akcji. */
 async function openTask(taskId, notice = "") {
+  const request = ++taskRequest;
   openTaskId = taskId;
   markRows();
   byId("tasks").classList.add("task-open");
@@ -85,9 +87,9 @@ async function openTask(taskId, notice = "") {
   byId("task-notice").textContent = notice;
   try {
     const task = await callApi("GET", `/tasks/${encodeURIComponent(taskId)}`);
-    if (openTaskId === taskId) renderTask(task);
+    if (request === taskRequest) renderTask(task);
   } catch (error) {
-    if (openTaskId === taskId) showError(byId("task-error"), error);
+    if (request === taskRequest) showError(byId("task-error"), error);
   }
 }
 
@@ -124,6 +126,7 @@ function taskSection(name, text) {
 
 function closeTask() {
   const row = byId("task-list").querySelector("[aria-current]");
+  taskRequest += 1; // spóźniona odpowiedź nie otworzy zamkniętego zadania
   openTaskId = null;
   markRows();
   byId("tasks").classList.remove("task-open");

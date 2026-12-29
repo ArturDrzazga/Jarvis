@@ -17,6 +17,7 @@ from jarvis.client import ClientError, JarvisClient
 from jarvis.tray import Tray
 
 RENDERER = "edgechromium"  # WebView2; stary MSHTML nie obsłuży tej strony
+APP_PATH = "/app/"
 WINDOW_SIZE = (1100, 760)
 WINDOW_MIN_SIZE = (400, 500)
 BACKGROUND_COLOR = "#15282f"  # `--night` ze style.css, żeby okno nie błyskało na biało
@@ -56,9 +57,14 @@ class AppBridge:
         self._window: Any = None
 
     def get_token(self) -> str | None:
-        """Token usługi, ale tylko dla jej strony: most dostaje każda strona otwarta w oknie."""
+        """Token usługi, ale tylko dla strony `/app/`: most dostaje każda strona otwarta w oknie.
+
+        Sam adres usługi nie wystarcza, bo jej `/docs` wczytuje skrypty z obcego serwera.
+        """
         url = self._window.get_current_url() if self._window is not None else None
         if self._origin is None or not url or _origin(url) != self._origin:
+            return None
+        if not urlsplit(url).path.startswith(APP_PATH):
             return None
         return self._token
 
@@ -131,7 +137,7 @@ def _wait_until_started(server: Server, thread: threading.Thread) -> None:
 
 def open_window(base_url: str, token: str) -> None:
     """Otwórz okno i ikonę w zasobniku; czekaj na „Zakończ” (tylko w głównym wątku)."""
-    url = f"{base_url}/app/"
+    url = f"{base_url}{APP_PATH}"
     bridge = AppBridge(base_url, token)
     window = webview.create_window(
         "Jarvis",

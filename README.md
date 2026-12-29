@@ -163,9 +163,20 @@ Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie prob
 uv run jarvis app
 ```
 
-Otwiera okno z rozmową, zadaniami, Inboxem, statusem i raportami. Token bierze z `.env`. Wymaga
-Windows i [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), który
-Windows 11 ma zwykle od razu.
+Otwiera okno i bierze token z `.env`. Wymaga Windows i
+[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), który Windows 11 ma
+zwykle od razu.
+
+| Zakładka | Co w niej zrobisz |
+|---|---|
+| Rozmowa | piszesz z Jarvisem; „Nowa rozmowa” czyści widok i zaczyna od zera |
+| Zadania | przeglądasz zadania z logiem, uruchamiasz `todo` (po potwierdzeniu) i odblokowujesz `blocked` |
+| Inbox | zatwierdzasz lub odrzucasz propozycje, przeglądasz archiwum decyzji |
+| Status | widzisz pracę Fridaya, kolejkę i liczbę wywołań modelu z dziś i z 7 dni |
+| Raporty | czytasz raporty dzienne i miesięczne |
+
+Zadania, Inbox, Status i Raporty nie odświeżają się same: użyj przycisku „Odśwież”. Historia
+rozmowy jest tylko w oknie i znika po zakończeniu aplikacji.
 
 Zamknięcie okna chowa je do zasobnika (ikona obok zegara, czasem pod strzałką „Pokaż ukryte
 ikony”), a aplikacja działa dalej. Kliknięcie ikony otwiera okno, a prawy przycisk myszy menu:
@@ -175,13 +186,17 @@ Jeśli usługa już działa, aplikacja z niej korzysta i zostawia ją po zakońc
 uruchamia ją sama i zatrzymuje, gdy kończy pracę. Wtedy tracą ją też inni klienci (np. bot
 Telegram), a zadanie, nad którym pracuje Friday, dostaje status `blocked`.
 
+Ta sama strona działa w przeglądarce pod `http://127.0.0.1:8765/app` (port z `JARVIS_PORT`), gdy
+działa `jarvis serve`. Token wpisujesz wtedy ręcznie po każdym odświeżeniu strony.
+
 Jak uruchamiać aplikację razem z Windows:
 [`docs/desktop-autostart.md`](docs/desktop-autostart.md).
 
 ## Inbox
 
 Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje propozycję w
-`<vault>/00 Inbox/P-NNNN.md`. Decyzję podejmujesz przyciskiem w Telegramie (`jarvis telegram`).
+`<vault>/00 Inbox/P-NNNN.md`. Decyzję podejmujesz przyciskiem w aplikacji
+(`jarvis app`, zakładka „Inbox”) albo w Telegramie (`jarvis telegram`).
 
 | Propozycja | Po zatwierdzeniu |
 |---|---|

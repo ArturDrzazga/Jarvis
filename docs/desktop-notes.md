@@ -93,8 +93,8 @@ inny adres obca strona odczytała sztuczny token. Dopiero 7.0 ogranicza to do za
 
 Dlatego:
 
-1. `get_token` porównuje schemat, host i port z `window.get_current_url()` z adresem usługi i dla
-   innej strony zwraca `None`. Sprawdzone: własna strona dostaje token, obca nie.
+1. `get_token` porównuje schemat, host i port z `window.get_current_url()` z adresem usługi, a ścieżka
+   musi zaczynać się od `/app/`. Dla innej strony zwraca `None`. Sprawdzone: własna strona dostaje token, obca nie.
 2. Most ma tylko `get_token`, bez innych funkcji. Okno trzyma w polu prywatnym (`self._window`), bo
    publiczne pole udostępniłoby stronie metody okna.
 3. Interfejs pokazuje odpowiedzi jako zwykły tekst (`textContent`), bez linków i HTML.

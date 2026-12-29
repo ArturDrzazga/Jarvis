@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -104,6 +105,13 @@ def _click(icon: FakeIcon, text: str) -> None:
     next(item for item in icon.menu.items if item.text == text)(icon)
 
 
+def _wait_for_calls(window: FakeWindow, count: int) -> None:
+    """Skrypt strony działa w osobnym wątku, więc jego wywołanie może przyjść chwilę później."""
+    deadline = time.monotonic() + 5
+    while len(window.calls) < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 def test_menu_has_planned_items(icon: FakeIcon) -> None:
     texts = [item.text for item in icon.menu.items if item is not pystray.Menu.SEPARATOR]
     assert texts == ["Otwórz", "Nowa rozmowa", "Status", "Zakończ"]
@@ -130,10 +138,27 @@ def test_open_restores_minimized_window(icon: FakeIcon, window: FakeWindow) -> N
 
 def test_new_chat_and_status_open_their_views(icon: FakeIcon, window: FakeWindow) -> None:
     _click(icon, "Nowa rozmowa")
+    _wait_for_calls(window, 2)
     _click(icon, "Status")
+    _wait_for_calls(window, 4)
+    assert len(window.calls) == 4
     assert window.calls[0::2] == ["show", "show"]
     assert window.calls[1].endswith('openFromTray("chat", true)')
     assert window.calls[3].endswith('openFromTray("status")')
+
+
+@pytest.mark.parametrize("item", ["Nowa rozmowa", "Status"])
+def test_hung_page_does_not_block_menu(icon: FakeIcon, window: FakeWindow, item: str) -> None:
+    release = threading.Event()
+    window.run_js = lambda script: release.wait(30)  # type: ignore[method-assign]
+    click = threading.Thread(target=_click, args=(icon, item), daemon=True)
+    click.start()
+    click.join(5)
+    blocked = click.is_alive()
+    release.set()
+    assert not blocked
+    _click(icon, "Zakończ")
+    assert window.closed
 
 
 def test_page_has_function_called_by_menu() -> None:

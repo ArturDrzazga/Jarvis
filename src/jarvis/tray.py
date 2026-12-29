@@ -73,12 +73,19 @@ class Tray:
     def new_chat(self) -> None:
         """Pokaż okno z nową rozmową."""
         self.open()
-        self._window.run_js(NEW_CHAT_JS)
+        self._run_js(NEW_CHAT_JS)
 
     def status(self) -> None:
         """Pokaż okno z widokiem statusu."""
         self.open()
-        self._window.run_js(OPEN_VIEW_JS.format(view="status"))
+        self._run_js(OPEN_VIEW_JS.format(view="status"))
+
+    def _run_js(self, script: str) -> None:
+        """Wykonaj skrypt poza wątkiem ikony: `run_js` czeka na stronę bez limitu czasu.
+
+        Gdyby strona zawisła, w wątku ikony zablokowałby całe menu, także „Zakończ”.
+        """
+        threading.Thread(target=self._window.run_js, args=(script,), daemon=True).start()
 
     def quit(self) -> None:
         """Zamknij aplikację; flaga musi być pierwsza, bo `destroy` też pyta o zamknięcie."""
