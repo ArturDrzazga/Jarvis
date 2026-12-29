@@ -1,4 +1,5 @@
-// Interfejs Jarvisa: token, przełączanie widoków i rozmowa. Pozostałe widoki: tasks.js, inbox.js, status.js.
+// Interfejs Jarvisa: token, przełączanie widoków i rozmowa. Pozostałe widoki: tasks.js, inbox.js,
+// status.js, reports.js.
 "use strict";
 
 const TOKEN_HEADER = "X-Jarvis-Token";
@@ -82,7 +83,7 @@ function showError(target, error) {
 
 // --- widoki ---
 
-/** Pokaż jeden widok (`login`, `chat`, `tasks`, `inbox`, `status`), a resztę ukryj. */
+/** Pokaż jeden widok (`login`, `chat`, `tasks`, `inbox`, `status`, `reports`), a resztę ukryj. */
 function showView(name) {
   for (const view of document.querySelectorAll("main")) view.hidden = view.id !== name;
   byId("nav").hidden = name === "login";
@@ -99,6 +100,7 @@ function showView(name) {
   if (name === "tasks") refreshTasks();
   if (name === "inbox") refreshInbox();
   if (name === "status") refreshStatus();
+  if (name === "reports") refreshReports();
 }
 
 // --- rozmowa ---

@@ -40,6 +40,7 @@ from jarvis.log import setup_logging
 from jarvis.memory import Memory
 from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
+from jarvis.report_archive import ReportNotFoundError
 from jarvis.report_base import ReportError, ReportRefusedError
 from jarvis.report_schedule import ReportScheduler
 from jarvis.reports import DailyReporter
@@ -273,6 +274,19 @@ def _protected_router(
     def get_recent_usage() -> dict[str, Any]:
         """Liczby wywołań modelu z dziś i z ostatnich 7 dni, bez samych wpisów."""
         return usage.recent()
+
+    @router.get("/reports")
+    def list_reports() -> dict[str, list[str]]:
+        """Nazwy gotowych raportów: `daily` i `monthly`, od najnowszych."""
+        return reports.archive.list()
+
+    @router.get("/reports/{kind}/{name}")
+    def show_report(kind: str, name: str) -> dict[str, str]:
+        """Treść jednego raportu; dostępne są tylko pliki raportów z `30 Raporty/`."""
+        try:
+            return {"text": reports.archive.read(kind, name)}
+        except ReportNotFoundError:
+            raise HTTPException(404, f"Nie ma raportu {name}.") from None
 
     @router.post("/reports/daily")
     async def daily_report(request: DailyReportRequest) -> dict[str, str]:

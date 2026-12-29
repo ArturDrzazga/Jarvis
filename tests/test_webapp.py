@@ -14,19 +14,21 @@ from jarvis import engine, friday, report_base, review
 from jarvis.api import TOKEN_HEADER, build_app
 from jarvis.config import load_settings
 from jarvis.inbox import PROPOSAL_STATUSES, PROPOSAL_TYPES, InboxStore, TaskDraft, format_task_draft
+from jarvis.report_archive import REPORT_KINDS
 from jarvis.tasks import STATUSES, TaskStore
 from jarvis.usage import UsageLog
 from jarvis.webapp import STATIC_DIR
 
 TOKEN = "sekretny-token"
 AUTH = {TOKEN_HEADER: TOKEN}
-SCRIPTS = ("app.js", "tasks.js", "inbox.js", "status.js")
+SCRIPTS = ("app.js", "tasks.js", "inbox.js", "status.js", "reports.js")
 ASSETS = {
     "/app/": "text/html",
     "/app/app.js": "text/javascript",
     "/app/tasks.js": "text/javascript",
     "/app/inbox.js": "text/javascript",
     "/app/status.js": "text/javascript",
+    "/app/reports.js": "text/javascript",
     "/app/style.css": "text/css",
     "/app/icon.svg": "image/svg+xml",
 }
@@ -93,7 +95,7 @@ def test_every_api_endpoint_still_requires_token(client: TestClient) -> None:
             for headers in ({}, {TOKEN_HEADER: "zly-token"}):
                 assert client.request(method, url, json={}, headers=headers).status_code == 401
                 checked += 1
-    assert checked >= 30  # 15 endpointów, każdy bez tokenu i ze złym
+    assert checked >= 34  # 17 endpointów, każdy bez tokenu i ze złym
 
 
 def test_page_links_only_to_served_files(client: TestClient) -> None:
@@ -243,3 +245,15 @@ def test_status_view_data(client: TestClient, tmp_path: Path) -> None:
     for period in ("today", "week"):
         assert usage[period]["by_component"] == {"friday": 1}
         assert usage[period]["by_outcome"] == {"rate_limit": 1}
+
+
+# --- widok raportów (same endpointy: test_report_archive.py) ---
+
+
+def test_report_view_offers_every_kind(client: TestClient) -> None:
+    select = re.search(r'<select id="report-kind">(.*?)</select>', _static("index.html"), re.DOTALL)
+    assert select
+    assert set(re.findall(r'<option value="([^"]*)">', select[1])) == set(REPORT_KINDS)
+    for kind in REPORT_KINDS:
+        assert re.search(rf"^  {kind}: ", _static("reports.js"), re.MULTILINE)
+    assert set(client.get("/reports", headers=AUTH).json()) == set(REPORT_KINDS)

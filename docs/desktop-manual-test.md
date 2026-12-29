@@ -89,3 +89,18 @@ subskrypcji.
 | 36 | Po minucie „Odśwież” | Czas pracy i godzina stanu są nowsze | |
 | 37 | Kliknij numer zadania | Otwiera się „Zadania” ze szczegółami tego zadania | |
 | 38 | Zatrzymaj usługę (Ctrl+C) i w „Status” naciśnij „Odśwież” | „Jarvis nie działa…”, stare dane znikają | |
+
+## 7. Raporty
+
+Potrzebne są raporty w `30 Raporty/` w vaulcie. Jeśli ich nie ma, przy działającej usłudze zrób je
+komendami `uv run jarvis report daily` i `uv run jarvis report monthly`; streszczenie rozmów
+zużywa limit subskrypcji.
+
+| Nr | Krok | Oczekiwany wynik | OK? |
+|---:|---|---|---|
+| 39 | Uruchom usługę i kliknij „Raporty” | Lista dni od najnowszego; „Rodzaj” to „Dzienne” | |
+| 40 | Kliknij raport | Obok tytuł z datą i treść jako zwykły tekst, taka jak w Obsidianie | |
+| 41 | Zmień „Rodzaj” na „Miesięczne” i otwórz raport | Lista miesięcy; treść zaczyna się od „Decyzje”, bez pola `dni` | |
+| 42 | Dopisz w Obsidianie linię w otwartym raporcie i naciśnij „Odśwież” | Podgląd pokazuje nową linię | |
+| 43 | Zwęź okno do ok. 400 px i otwórz raport | Widać sam podgląd; „Wróć do listy” pokazuje listę | |
+| 44 | Zatrzymaj usługę (Ctrl+C) i naciśnij „Odśwież” | „Jarvis nie działa…” | |
