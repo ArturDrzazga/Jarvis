@@ -90,8 +90,10 @@ Zatwierdzenie przez usługę wymaga treści, z której wiadomo, co zrobić:
 
 Skutek zatwierdzenia: `task` tworzy zadanie `todo`, `run` uruchamia zadanie na tych samych warunkach
 co `jarvis run`, `other` tylko zapisuje decyzję. Odpowiedź ma pola `proposal`, `task` (utworzone
-zadanie albo `null`) i `run` (wynik pracy Fridaya albo `null`).
+zadanie albo `null`) i `run` (`run_id`, `task_id` i `position`, czyli liczba zadań przed nim, albo
+`null`). Praca trwa w tle; jej stan i wynik podaje `GET /runner`.
 
-Jeśli skutku nie da się wykonać (zła treść, brak zadania, inne zadanie w toku, niezacommitowane
+Jeśli skutku nie da się wykonać (zła treść, brak zadania, zadanie już w kolejce, niezacommitowane
 zmiany), odpowiedź to błąd z wyjaśnieniem, a propozycja zostaje `pending`. Propozycja `run` staje się
-`approved` w chwili zajęcia zadania, więc późniejszy błąd pracy nie cofa decyzji.
+`approved` w chwili przyjęcia do kolejki, więc późniejsza odmowa startu lub błąd pracy nie cofa
+decyzji.

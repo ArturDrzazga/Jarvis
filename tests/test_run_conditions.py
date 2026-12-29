@@ -240,33 +240,82 @@ def test_gitignore_removal_blocks_without_commit(make_runner, repo, task_id) -> 
 
 def post_run(app: Any, *task_ids: str) -> list[httpx.Response]:
     """Równoczesne `POST /tasks/{id}/run`, wysłane w podanej kolejności."""
-
-    async def send() -> list[httpx.Response]:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            requests = (client.post(f"/tasks/{item}/run", headers=AUTH) for item in task_ids)
-            return list(await asyncio.gather(*requests))
-
-    return asyncio.run(send())
+    return post_paths(app, *(f"/tasks/{item}/run" for item in task_ids))
 
 
-def test_second_run_is_409_until_first_ends(make_runner, store, inbox, usage, task_id) -> None:
+def last_run(app: Any) -> dict[str, Any]:
+    """Wynik ostatniego zakończonego uruchomienia z `GET /runner`."""
+
+    async def fetch() -> dict[str, Any]:
+        async with http_client(app) as client:
+            return (await client.get("/runner", headers=AUTH)).json()["finished"][-1]
+
+    return asyncio.run(fetch())
+
+
+def test_second_run_waits_until_first_ends(make_runner, store, inbox, usage, task_id) -> None:
     second = store.create("Drugie").id
+    working = 0
 
     async def slow_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
-        await asyncio.sleep(0.2)
+        nonlocal working
+        working += 1
+        assert working == 1  # nigdy dwa zadania naraz
+        await asyncio.sleep(0.1)
+        working -= 1
         yield result()
 
     app = create_app(object(), make_runner(slow_query), store, inbox, usage, TOKEN)
     responses = post_run(app, task_id, second)
 
-    assert sorted(response.status_code for response in responses) == [200, 409]
-    [refused] = [response for response in responses if response.status_code == 409]
-    assert "Friday pracuje już nad T-" in refused.json()["detail"]
-    assert sorted(store.get(item).status for item in (task_id, second)) == ["done", "todo"]
+    assert [response.status_code for response in responses] == [202, 202]
+    assert [response.json()["position"] for response in responses] == [0, 1]
+    assert [store.get(item).status for item in (task_id, second)] == ["done", "done"]
 
-    waiting = next(item for item in (task_id, second) if store.get(item).status == "todo")
-    assert post_run(app, waiting)[0].status_code == 200
+
+def test_runner_itself_refuses_second_task(make_runner, store, task_id) -> None:
+    second = store.create("Drugie").id
+    started = asyncio.Event()
+
+    async def slow_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        started.set()
+        await asyncio.sleep(0.1)
+        yield result()
+
+    async def scenario() -> None:
+        runner = make_runner(slow_query)
+        first = asyncio.create_task(runner.run(task_id))
+        await started.wait()
+        with pytest.raises(RunRefusedError, match=f"Friday pracuje już nad {task_id}"):
+            await runner.run(second)
+        await first
+
+    asyncio.run(scenario())
+    assert (store.get(task_id).status, store.get(second).status) == ("done", "todo")
+
+
+def test_queued_task_is_refused_when_previous_left_changes(
+    make_runner, store, inbox, usage, repo, task_id
+) -> None:
+    second = store.create("Drugie").id
+    calls = 0
+
+    async def unfinished(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        nonlocal calls
+        calls += 1
+        (repo / "praca.txt").write_text("x\n", encoding="utf-8")
+        await asyncio.sleep(0.2)  # drugie zgłoszenie przychodzi w trakcie pracy
+        yield result(limited=True)
+
+    app = create_app(object(), make_runner(unfinished), store, inbox, usage, TOKEN)
+    responses = post_run(app, task_id, second)
+
+    assert [response.status_code for response in responses] == [202, 202]
+    assert (store.get(task_id).status, store.get(second).status) == ("blocked", "todo")
+    refused = last_run(app)
+    assert (refused["task_id"], refused["status"], refused["outcome"]) == (second, None, "refused")
+    assert "niezacommitowane zmiany" in refused["text"]
+    assert calls == 1
 
 
 def test_refused_run_releases_the_runner(make_runner, store, inbox, usage, repo, task_id) -> None:
@@ -277,7 +326,8 @@ def test_refused_run_releases_the_runner(make_runner, store, inbox, usage, repo,
     assert "niezacommitowane zmiany" in refused.json()["detail"]
 
     (repo / "nowy.txt").unlink()
-    assert post_run(app, task_id)[0].status_code == 200
+    assert post_run(app, task_id)[0].status_code == 202
+    assert store.get(task_id).status == "done"
 
 
 def test_build_app_passes_branch_to_runner(monkeypatch, tmp_path, repo) -> None:
@@ -303,13 +353,23 @@ def test_build_app_passes_branch_to_runner(monkeypatch, tmp_path, repo) -> None:
 # --- API: zatwierdzenie propozycji `run` ---
 
 
+def http_client(app: Any) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://test")
+
+
 def post_paths(app: Any, *paths: str) -> list[httpx.Response]:
-    """Równoczesne żądania POST, wysłane w podanej kolejności."""
+    """Równoczesne żądania POST w podanej kolejności; czeka też na koniec pracy w tle."""
 
     async def send() -> list[httpx.Response]:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return list(await asyncio.gather(*(client.post(p, headers=AUTH) for p in paths)))
+        async with http_client(app) as client, asyncio.timeout(20):
+            posts = (client.post(path, headers=AUTH) for path in paths)
+            responses = list(await asyncio.gather(*posts))
+            while True:
+                state = (await client.get("/runner", headers=AUTH)).json()
+                if state["current"] is None and not state["queue"]:
+                    return responses
+                await asyncio.sleep(0.01)
 
     return asyncio.run(send())
 
@@ -329,25 +389,23 @@ def test_approved_run_respects_start_conditions(
 
     (repo / "nowy.txt").unlink()
     [accepted] = post_paths(app, "/inbox/P-0001/approve")
-    assert accepted.json()["run"]["status"] == "done"
-    assert inbox.get("P-0001").status == "approved"
+    assert accepted.json()["run"]["position"] == 0
+    assert (inbox.get("P-0001").status, store.get(task_id).status) == ("approved", "done")
 
 
-def test_run_proposal_is_approved_when_work_starts(
-    make_runner, store, inbox, usage, task_id
-) -> None:
+def test_run_proposal_is_approved_when_queued(make_runner, store, inbox, usage, task_id) -> None:
     second = store.create("Drugie").id
     seen: list[str] = []
 
     async def slow_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
-        seen.append(inbox.get("P-0001").status)
+        seen.append(inbox.get(f"P-000{len(seen) + 1}").status)  # propozycja tego zadania
         await asyncio.sleep(0.2)
         yield result()
 
     app = create_app(object(), make_runner(slow_query), store, inbox, usage, TOKEN)
     inbox.create("run", task_id)
     inbox.create("run", second)
-    first, repeated, rejected, busy = post_paths(
+    first, repeated, rejected, queued = post_paths(
         app,
         "/inbox/P-0001/approve",
         "/inbox/P-0001/approve",
@@ -355,13 +413,22 @@ def test_run_proposal_is_approved_when_work_starts(
         "/inbox/P-0002/approve",
     )
 
-    assert seen == ["approved"]
-    assert first.json()["run"]["status"] == "done"
+    assert seen == ["approved", "approved"]
+    assert first.json()["run"]["position"] == 0
     assert (repeated.status_code, rejected.status_code) == (409, 409)
     assert "ma już decyzję" in repeated.json()["detail"]
-    assert busy.status_code == 409
-    assert "Friday pracuje już nad" in busy.json()["detail"]
-    assert (inbox.get("P-0002").status, store.get(second).status) == ("pending", "todo")
+    assert (queued.status_code, queued.json()["run"]["position"]) == (200, 1)
+    assert [store.get(item).status for item in (task_id, second)] == ["done", "done"]
+
+
+def test_proposal_of_task_already_in_queue_stays_pending(
+    make_runner, store, inbox, usage, task_id
+) -> None:
+    app = create_app(object(), make_runner(EditingQuery()), store, inbox, usage, TOKEN)
+    inbox.create("run", task_id)
+    _, duplicate = post_paths(app, f"/tasks/{task_id}/run", "/inbox/P-0001/approve")
+    assert duplicate.status_code == 409
+    assert inbox.get("P-0001").status == "pending"
 
 
 def test_simultaneous_approvals_create_one_task(make_runner, store, inbox, usage) -> None:

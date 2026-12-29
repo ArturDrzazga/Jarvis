@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
 import typer
 
-from jarvis.client import ClientError, JarvisClient
+from jarvis.client import ClientError, JarvisClient, TransientError
 from jarvis.config import (
     DEFAULT_ENV_FILE,
     ConfigError,
@@ -31,6 +32,17 @@ MISSING_TELEGRAM_TEXT = (
     "Brak TELEGRAM_BOT_TOKEN lub TELEGRAM_ALLOWED_USER_ID w pliku .env (wzór w .env.example)."
 )
 EXIT_WORDS = frozenset({"koniec", "exit", "quit"})
+POLL_INTERVAL_S = 2.0
+MAX_POLL_ERRORS = 3  # tyle chwilowych błędów z rzędu kończy odpytywanie w `run`
+EXIT_INTERRUPTED = 130  # Ctrl+C: wynik zadania nieznany
+RUN_LOST_TEXT = (
+    "Usługa nie pamięta tego uruchomienia (np. po restarcie). "
+    "Sprawdź: `jarvis task show {task_id}`."
+)
+RUN_LEFT_TEXT = (
+    "Koniec czekania, ale {task_id} zostaje w usłudze i Friday je wykona. "
+    "Wynik: `jarvis task show {task_id}`."
+)
 TASK_SECTIONS = (
     ("goal", "Cel"),
     ("criteria", "Kryteria ukończenia"),
@@ -143,13 +155,49 @@ def task_unblock(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-
 
 @app.command()
 def run(task_id: Annotated[str, typer.Argument(help="Id zadania, np. T-0001.")]) -> None:
-    """Przekaż zadanie `todo` Fridayowi i poczekaj na wynik."""
-    typer.echo(f"Friday pracuje nad {task_id}. To może potrwać.", err=True)
-    result = _call(lambda client: client.run_task(task_id))
-    typer.echo(f"{result['task_id']}: status {result['status']} ({result['outcome']})")
+    """Przekaż zadanie `todo` Fridayowi i czekaj na wynik (Ctrl+C kończy tylko czekanie)."""
+    result = _call(lambda client: _run_and_wait(client, task_id))
+    status = f"status {result['status']}" if result["status"] else "bez wyniku"
+    typer.echo(f"{result['task_id']}: {status} ({result['outcome']})")
     typer.echo(result["text"])
     if result["outcome"] != "ok":
         raise typer.Exit(1)
+
+
+def _run_and_wait(client: JarvisClient, task_id: str) -> dict[str, Any]:
+    """Zgłoś zadanie i odpytuj usługę o wynik; Ctrl+C nie przerywa pracy Fridaya."""
+    accepted = client.run_task(task_id)
+    if accepted["position"]:
+        text = f"{task_id} czeka w kolejce, zadań przed nim: {accepted['position']}."
+    else:
+        text = f"Friday pracuje nad {task_id}. To może potrwać."
+    try:
+        typer.echo(f"{text} Ctrl+C kończy tylko czekanie.", err=True)
+        return _wait_for_result(client, accepted["run_id"], task_id)
+    except KeyboardInterrupt:
+        typer.echo(RUN_LEFT_TEXT.format(task_id=task_id), err=True)
+        raise typer.Exit(EXIT_INTERRUPTED) from None
+
+
+def _wait_for_result(client: JarvisClient, run_id: str, task_id: str) -> dict[str, Any]:
+    """Odpytuj `GET /runner`, aż uruchomienie `run_id` się skończy."""
+    errors = 0
+    while True:
+        try:
+            state = client.runner_state()
+            errors = 0
+        except TransientError:
+            errors += 1
+            if errors == MAX_POLL_ERRORS:
+                raise
+        else:
+            for finished in state["finished"]:
+                if finished["run_id"] == run_id:
+                    return finished
+            active = [*state["queue"], *([state["current"]] if state["current"] else [])]
+            if all(item["run_id"] != run_id for item in active):
+                raise ClientError(RUN_LOST_TEXT.format(task_id=task_id))
+        time.sleep(POLL_INTERVAL_S)
 
 
 @app.command()

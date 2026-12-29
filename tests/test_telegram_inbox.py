@@ -24,7 +24,6 @@ from aiogram.types import Update, User
 
 from jarvis import telegram, telegram_inbox
 from jarvis.client import (
-    RUN_TIMEOUT,
     SERVICE_DOWN_TEXT,
     ClientError,
     JarvisClient,
@@ -182,8 +181,13 @@ def _buttons(call: Any) -> list[str]:
         ),
         (
             "approve",
-            {"run": {"task_id": "T-0002", "status": "blocked"}},
-            "✅ Zatwierdzona. Praca nad T-0002 skończona, status: blocked.",
+            {"run": {"task_id": "T-0002", "position": 0}},
+            "✅ Zatwierdzona. Friday zaczyna T-0002.",
+        ),
+        (
+            "approve",
+            {"run": {"task_id": "T-0002", "position": 2}},
+            "✅ Zatwierdzona. T-0002 czeka w kolejce, zadań przed nim: 2.",
         ),
     ],
 )
@@ -474,4 +478,3 @@ def test_client_calls_inbox_endpoints() -> None:
         ("POST", "/inbox/P-0001/approve"),
         ("POST", "/inbox/P-0001/reject"),
     ]
-    assert requests[2].extensions["timeout"]["read"] == RUN_TIMEOUT

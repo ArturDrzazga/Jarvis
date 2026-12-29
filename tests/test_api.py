@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -90,8 +91,21 @@ def inbox(tmp_path: Path) -> InboxStore:
 @pytest.fixture
 def client(
     engine: FakeEngine, runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
-) -> TestClient:
-    return TestClient(create_app(engine, runner, store, inbox, usage, TOKEN))
+) -> Iterator[TestClient]:
+    # `with`: jedna pętla zdarzeń na cały test, więc praca w tle trwa po odpowiedzi
+    with TestClient(create_app(engine, runner, store, inbox, usage, TOKEN)) as test_client:
+        yield test_client
+
+
+def _wait_until_idle(client: TestClient) -> dict[str, Any]:
+    """Odpytuj `GET /runner`, aż Friday skończy; zwraca stan."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        state = client.get("/runner", headers=AUTH).json()
+        if state["current"] is None and not state["queue"]:
+            return state
+        time.sleep(0.01)
+    raise AssertionError("praca w tle się nie skończyła")
 
 
 def _create(store: TaskStore, title: str = "Napisać testy") -> str:
@@ -113,6 +127,7 @@ PROTECTED = [
     ("get", "/tasks/T-0001"),
     ("get", "/usage"),
     ("post", "/tasks/T-0001/run"),
+    ("get", "/runner"),
     ("post", "/tasks/T-0001/unblock"),
     ("get", "/inbox"),
     ("get", "/inbox/P-0001"),
@@ -251,15 +266,19 @@ def test_broken_task_note_is_500(client: TestClient, store: TaskStore) -> None:
 def test_run_task(client: TestClient, store: TaskStore) -> None:
     task_id = _create(store)
     response = client.post(f"/tasks/{task_id}/run", headers=AUTH)
-    assert response.status_code == 200
-    assert response.json() == {
-        "task_id": task_id,
-        "status": "review",
-        "outcome": "ok",
-        "text": "Zrobione.",
-        "session_id": "friday-1",
-        "rounds": 0,
-    }
+    assert response.status_code == 202
+    accepted = response.json()
+    run_id = accepted["run_id"]
+    assert accepted == {"run_id": run_id, "task_id": task_id, "position": 0}
+    assert _wait_until_idle(client)["finished"] == [
+        {
+            "run_id": run_id,
+            "task_id": task_id,
+            "status": "review",
+            "outcome": "ok",
+            "text": "Zrobione.",
+        }
+    ]
     assert store.get(task_id).status == "review"
 
 
@@ -441,7 +460,9 @@ def test_approve_run_starts_task(client: TestClient, inbox: InboxStore, store: T
     body = response.json()
     assert body["proposal"]["status"] == "approved"
     assert body["task"] is None
-    assert (body["run"]["task_id"], body["run"]["status"]) == (task_id, "review")
+    assert (body["run"]["task_id"], body["run"]["position"]) == (task_id, 0)
+    [finished] = _wait_until_idle(client)["finished"]
+    assert (finished["run_id"], finished["status"]) == (body["run"]["run_id"], "review")
     assert store.get(task_id).status == "review"
 
 
@@ -616,12 +637,15 @@ def test_serve_runs_uvicorn_on_configured_host(
     ]
 
 
-def test_shutdown_timeout_cancels_running_task(tmp_path: Path) -> None:
-    """Prawdziwy uvicorn z podłączonym klientem `run`: zatrzymanie anuluje pracę runnera."""
+def test_shutdown_cancels_running_task(tmp_path: Path) -> None:
+    """Prawdziwy uvicorn: 202 od razu, a zatrzymanie usługi anuluje pracę w tle."""
     events: list[str] = []
 
     class EndlessRunner:
-        async def run(self, task_id: str, on_start: object = None) -> RunResult:
+        def check(self, task_id: str, repo: bool = True) -> None:
+            pass
+
+        async def run(self, task_id: str) -> RunResult:
             events.append("start")
             try:
                 await asyncio.Event().wait()
@@ -651,12 +675,12 @@ def test_shutdown_timeout_cancels_running_task(tmp_path: Path) -> None:
             port = server.servers[0].sockets[0].getsockname()[1]
             async with httpx.AsyncClient(headers=AUTH) as client:
                 url = f"http://127.0.0.1:{port}/tasks/T-0001/run"
-                request = asyncio.create_task(client.post(url, timeout=15))
+                assert (await client.post(url, timeout=5)).status_code == 202
                 while not events:
                     await asyncio.sleep(0.01)
                 server.should_exit = True
                 await serving
-                await asyncio.gather(request, return_exceptions=True)
+                assert events == ["start", "cancelled"]  # przed końcem pętli zdarzeń
 
     asyncio.run(scenario())
     assert events == ["start", "cancelled"]

@@ -194,36 +194,117 @@ def test_task_unblock_conflict_shows_detail(runner, use_handler) -> None:
 # --- run ---
 
 
-def test_run_task(runner, use_handler, requests) -> None:
-    body = {
-        "task_id": "T-0001",
-        "status": "review",
-        "outcome": "ok",
-        "text": "Dodałem testy.",
-        "session_id": "friday-1",
-    }
-    use_handler(lambda r: httpx.Response(200, json=body))
+RUN_ID = "ab12cd34"
+RUNNING = {"run_id": RUN_ID, "task_id": "T-0001"}
+FINISHED = {**RUNNING, "status": "review", "outcome": "ok", "text": "Dodałem testy."}
+
+
+def _state(current: object = None, queue: object = (), finished: object = ()) -> dict[str, object]:
+    return {"current": current, "queue": list(queue), "finished": list(finished)}
+
+
+def _run_service(*states: object, position: int = 0) -> Handler:
+    """Usługa: 202 na `run`, potem kolejne stany `GET /runner` (wyjątek jest rzucany)."""
+    remaining = iter(states)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(202, json={**RUNNING, "position": position})
+        state = next(remaining)
+        if isinstance(state, BaseException):
+            raise state
+        return httpx.Response(200, json=state)
+
+    return handler
+
+
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Czekanie między odpytaniami bez prawdziwego czasu."""
+    calls: list[float] = []
+    monkeypatch.setattr(cli.time, "sleep", calls.append)
+    return calls
+
+
+def test_run_task_polls_until_finished(runner, use_handler, requests, sleeps) -> None:
+    older = {**FINISHED, "run_id": "00000000", "status": "blocked", "outcome": "timeout"}
+    use_handler(
+        _run_service(
+            _state(queue=[RUNNING], finished=[older]),
+            _state(current={**RUNNING, "duration_s": 2}, finished=[older]),
+            _state(finished=[older, FINISHED]),
+        )
+    )
     result = runner.invoke(cli.app, ["run", "T-0001"])
     assert result.exit_code == 0, result.output
     assert "T-0001: status review (ok)" in result.stdout
     assert "Dodałem testy." in result.stdout
-    assert requests[0].method == "POST"
-    assert requests[0].url.path == "/tasks/T-0001/run"
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("POST", "/tasks/T-0001/run"),
+        *[("GET", "/runner")] * 3,
+    ]
     assert requests[0].headers[TOKEN_HEADER] == TOKEN
+    assert sleeps == [cli.POLL_INTERVAL_S] * 2
 
 
-def test_run_task_failure_exit_code(runner, use_handler) -> None:
-    body = {
-        "task_id": "T-0001",
-        "status": "blocked",
-        "outcome": "timeout",
-        "text": "Friday nie skończył w ciągu 3600 s.",
-        "session_id": None,
-    }
-    use_handler(lambda r: httpx.Response(200, json=body))
+def test_run_task_shows_place_in_queue(runner, use_handler, sleeps) -> None:
+    use_handler(_run_service(_state(finished=[FINISHED]), position=2))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert "czeka w kolejce, zadań przed nim: 2" in result.stderr
+
+
+def test_run_task_failure_exit_code(runner, use_handler, sleeps) -> None:
+    text = "Friday nie skończył w ciągu 3600 s."
+    finished = {**FINISHED, "status": "blocked", "outcome": "timeout", "text": text}
+    use_handler(_run_service(_state(finished=[finished])))
     result = runner.invoke(cli.app, ["run", "T-0001"])
     assert result.exit_code == 1
     assert "status blocked (timeout)" in result.stdout
+    assert text in result.stdout
+
+
+def test_run_task_refused_at_start(runner, use_handler, sleeps) -> None:
+    finished = {**FINISHED, "status": None, "outcome": "refused", "text": "Brudne repo."}
+    use_handler(_run_service(_state(finished=[finished])))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == 1
+    assert "T-0001: bez wyniku (refused)" in result.stdout
+    assert "Brudne repo." in result.stdout
+
+
+def test_interrupt_ends_only_polling(runner, use_handler, requests, monkeypatch) -> None:
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", interrupt)
+    use_handler(_run_service(_state(current={**RUNNING, "duration_s": 1})))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == cli.EXIT_INTERRUPTED
+    assert "jarvis task show T-0001" in result.stderr
+    assert [r.method for r in requests] == ["POST", "GET"]  # nic nie zatrzymuje zadania
+
+
+def test_run_task_survives_short_service_errors(runner, use_handler, sleeps) -> None:
+    timeout = httpx.ReadTimeout("timed out")
+    active = _state(current={**RUNNING, "duration_s": 1})
+    states = [timeout, timeout, active, timeout, timeout, _state(finished=[FINISHED])]
+    use_handler(_run_service(*states))
+    assert runner.invoke(cli.app, ["run", "T-0001"]).exit_code == 0
+
+
+def test_run_task_gives_up_when_service_is_gone(runner, use_handler, requests, sleeps) -> None:
+    use_handler(_run_service(*[httpx.ConnectError("refused")] * 3))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == 1
+    assert SERVICE_DOWN_TEXT in result.stderr
+    assert len(requests) == 1 + cli.MAX_POLL_ERRORS
+
+
+def test_run_task_lost_after_service_restart(runner, use_handler, sleeps) -> None:
+    use_handler(_run_service(_state()))
+    result = runner.invoke(cli.app, ["run", "T-0001"])
+    assert result.exit_code == 1
+    assert "Usługa nie pamięta" in result.stderr
 
 
 def test_run_task_conflict_shows_detail(runner, use_handler) -> None:

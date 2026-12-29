@@ -7,8 +7,8 @@ import secrets
 import socket
 import sys
 from collections import Counter
-from collections.abc import Callable
-from dataclasses import asdict
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Annotated, Any, Protocol
 
 import uvicorn
@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.engine import ConversationEngine, Reply
-from jarvis.friday import FridayRunner, RunRefusedError, RunResult
+from jarvis.friday import FridayRunner, RunRefusedError
 from jarvis.guard import claude_settings_warnings, ensure_subscription_only
 from jarvis.inbox import (
     PROPOSAL_STATUSES,
@@ -32,6 +32,7 @@ from jarvis.inbox import (
 )
 from jarvis.log import setup_logging
 from jarvis.review import Reviewer
+from jarvis.runqueue import RunQueue, TaskRunner
 from jarvis.tasks import (
     STATUSES,
     InvalidTransitionError,
@@ -53,8 +54,8 @@ PORT_BUSY_TEXT = (
     "Jarvis prawdopodobnie już działa albo port zajmuje inny program."
 )
 
-# Tyle sekund po Ctrl+C mają trwające żądania; potem są anulowane, a zadanie Fridaya dostaje
-# `blocked`. Bez limitu otwarte połączenie `jarvis run` nie pozwala zamknąć usługi.
+# Tyle sekund po Ctrl+C mają trwające żądania (np. `/chat`); potem są anulowane. Zadanie Fridaya
+# w tle przerywa dopiero `RunQueue.close`, które daje mu status `blocked`.
 SHUTDOWN_TIMEOUT_S = 5
 
 logger = logging.getLogger(__name__)
@@ -65,14 +66,6 @@ class ChatEngine(Protocol):
 
     async def chat(self, message: str, session_id: str | None = None) -> Reply:
         """Odpowiedz na wiadomość w nowej albo kontynuowanej rozmowie."""
-        ...
-
-
-class TaskRunner(Protocol):
-    """To, czego usługa potrzebuje od runnera Fridaya (w testach atrapa)."""
-
-    async def run(self, task_id: str, on_start: Callable[[], object] | None = None) -> RunResult:
-        """Wykonaj zadanie i zwróć wynik; `on_start` jest wołane po zajęciu zadania."""
         ...
 
 
@@ -102,20 +95,27 @@ def create_app(
     """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
     if not token:
         raise ValueError("Token usługi nie może być pusty.")
-    app = FastAPI(title="Jarvis")
+    queue = RunQueue(runner)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await queue.close()
+
+    app = FastAPI(title="Jarvis", lifespan=lifespan)
 
     @app.get("/health")
     def health() -> dict[str, str]:
         """Sprawdzenie, czy usługa działa (bez tokenu)."""
         return {"status": "ok"}
 
-    app.include_router(_protected_router(engine, runner, store, inbox, usage, token))
+    app.include_router(_protected_router(engine, queue, store, inbox, usage, token))
     return app
 
 
 def _protected_router(
     engine: ChatEngine,
-    runner: TaskRunner,
+    queue: RunQueue,
     store: TaskStore,
     inbox: InboxStore,
     usage: UsageLog,
@@ -156,10 +156,15 @@ def _protected_router(
             raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
         return task_detail(task)
 
-    @router.post("/tasks/{task_id}/run")
+    @router.post("/tasks/{task_id}/run", status_code=202)
     async def run_task(task_id: str) -> dict[str, Any]:
-        """Uruchom Fridaya dla zadania `todo` i poczekaj na wynik (wywołuje tylko użytkownik)."""
-        return asdict(await _run_call(runner, task_id))
+        """Przekaż zadanie Fridayowi i nie czekaj na wynik (wywołuje tylko użytkownik)."""
+        return _submit_run(queue, task_id)
+
+    @router.get("/runner")
+    async def runner_state() -> dict[str, Any]:
+        """Bieżące zadanie Fridaya, czas trwania, kolejka i ostatnie wyniki."""
+        return queue.state()
 
     @router.post("/tasks/{task_id}/unblock")
     def unblock_task(task_id: str) -> dict[str, Any]:
@@ -189,11 +194,11 @@ def _protected_router(
     # kliknięcia nie utworzą dwóch zadań ani nie odrzucą propozycji w trakcie zatwierdzania.
     @router.post("/inbox/{proposal_id}/approve")
     async def approve_proposal(proposal_id: str) -> dict[str, Any]:
-        """Zatwierdź propozycję: `task` tworzy zadanie, `run` uruchamia je i czeka na wynik.
+        """Zatwierdź propozycję: `task` tworzy zadanie, `run` przekazuje je Fridayowi.
 
         Gdy skutku nie da się wykonać (np. brudne repo), propozycja zostaje `pending`.
         """
-        return await _approve(inbox, store, runner, proposal_id)
+        return _approve(inbox, store, queue, proposal_id)
 
     @router.post("/inbox/{proposal_id}/reject")
     async def reject_proposal(proposal_id: str) -> dict[str, Any]:
@@ -216,12 +221,12 @@ def _store_call(method: Any, arg: str | None) -> Any:
         raise HTTPException(500, f"Uszkodzona notatka zadania: {exc}") from None
 
 
-async def _run_call(
-    runner: TaskRunner, task_id: str, on_start: Callable[[], object] | None = None
-) -> RunResult:
-    """Uruchom zadanie; brak zadania → 404, odmowa → 409, uszkodzona notatka → 500."""
+def _submit_run(
+    queue: RunQueue, task_id: str, on_accept: Callable[[], object] | None = None
+) -> dict[str, Any]:
+    """Dodaj zadanie do kolejki; brak zadania → 404, odmowa → 409, uszkodzona notatka → 500."""
     try:
-        return await runner.run(task_id, on_start)
+        return queue.submit(task_id, on_accept)
     except TaskNotFoundError:
         raise HTTPException(404, f"Nie ma zadania {task_id}.") from None
     except (TaskClaimError, RunRefusedError) as exc:
@@ -242,13 +247,13 @@ def _inbox_call(method: Callable[[str], Proposal], proposal_id: str) -> Proposal
         raise HTTPException(500, f"Uszkodzona notatka propozycji: {exc}") from None
 
 
-async def _approve(
-    inbox: InboxStore, store: TaskStore, runner: TaskRunner, proposal_id: str
+def _approve(
+    inbox: InboxStore, store: TaskStore, queue: RunQueue, proposal_id: str
 ) -> dict[str, Any]:
-    """Wykonaj skutek propozycji i zapisz zatwierdzenie; zwraca propozycję, zadanie i wynik."""
+    """Wykonaj skutek propozycji i zapisz zatwierdzenie: `{proposal, task, run}`."""
     proposal = _inbox_call(inbox.get, proposal_id)
     task: Task | None = None
-    result: RunResult | None = None
+    run: dict[str, Any] | None = None
     if proposal.status != "pending" or proposal.type == "other":
         _inbox_call(inbox.approve, proposal_id)  # rozstrzygnięta wcześniej → 409
     elif proposal.type == "task":
@@ -259,11 +264,11 @@ async def _approve(
             task_id = parse_run_target(proposal.content)
         except ProposalContentError as exc:
             raise HTTPException(409, str(exc)) from None
-        result = await _run_call(runner, task_id, lambda: inbox.approve(proposal_id))
+        run = _submit_run(queue, task_id, lambda: _inbox_call(inbox.approve, proposal_id))
     return {
         "proposal": proposal_detail(_inbox_call(inbox.get, proposal_id)),
         "task": task_summary(task) if task else None,
-        "run": asdict(result) if result else None,
+        "run": run,
     }
 
 

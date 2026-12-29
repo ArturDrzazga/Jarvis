@@ -30,6 +30,7 @@ RESTART_LOG_ENTRY = "przerwane: restart usługi"
 UNFINISHED_STATUSES = frozenset({"in_progress", "review"})
 STALE_LOCK_AGE = timedelta(hours=1)
 SECTION_PREFIX = "## "
+NOT_TODO_TEXT = "Zadania {task_id} nie można zająć: status '{status}', wymagany 'todo'."
 
 logger = logging.getLogger(__name__)
 
@@ -148,9 +149,7 @@ class TaskStore:
             if task.status == "blocked" and resume_blocked:
                 task = self.update_status(task_id, "todo")
             if task.status != "todo":
-                raise TaskClaimError(
-                    f"Zadania {task_id} nie można zająć: status '{task.status}', wymagany 'todo'."
-                )
+                raise TaskClaimError(NOT_TODO_TEXT.format(task_id=task_id, status=task.status))
             return self.update_status(task_id, "in_progress")
 
     def unblock(self, task_id: str) -> Task:

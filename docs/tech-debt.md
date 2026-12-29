@@ -114,7 +114,8 @@ zadaniu:
 
 Uwagi niekrytyczne z przeglądu fazy 2.5 (zadanie 14.6). Krytycznych nie było. W tym samym
 zadaniu naprawiono zamykanie usługi: podłączony klient `jarvis run` blokował je bez końca,
-a teraz `serve` anuluje trwające żądania po 5 s.
+a teraz `serve` anuluje trwające żądania po 5 s. Od 17.1 praca trwa w tle i przerywa ją zamknięcie
+kolejki.
 
 - 🟡 (14.8) **Friday i recenzent mogą czytać `.env` (`friday.py`, `review.py`).** `Read` i `Grep` nie mają
   ograniczeń, a hook pilnuje tylko zapisu. Gdy `FRIDAY_WORKDIR` to repo Jarvisa (domyślnie),
@@ -130,3 +131,9 @@ a teraz `serve` anuluje trwające żądania po 5 s.
 - **Zapis w `.git/` (`toolguard.py`, `is_inside`).** Hook przepuszcza ścieżki w `.git/` katalogu
   roboczego, np. `.git/hooks/pre-commit`, który uruchomi potem `git_commit`. Nie sprawdzono, czy
   blokuje to samo Claude Code.
+
+# Faza 3: Telegram i raporty
+
+- **Wznowienie po limicie z kolejki (`runqueue.py`, `friday.py`).** Wznowienie nie sprawdza
+  czystości drzewa. Jeśli takie zadanie czeka za innym, które skończy się `blocked` i zostawi
+  zmiany, ruszy samo na cudzych zmianach i może je zacommitować jako swoje.

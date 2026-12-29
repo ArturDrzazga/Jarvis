@@ -137,7 +137,10 @@ uv run jarvis usage                                           # licznik wywoła�
 Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
 
 `jarvis run` startuje tylko wtedy, gdy repo Fridaya nie ma niezacommitowanych zmian i jest na
-gałęzi `FRIDAY_BRANCH`. Naraz działa jedno zadanie. Wznowienie po limicie dopuszcza
+gałęzi `FRIDAY_BRANCH`. Praca trwa w tle w usłudze, a komenda czeka na wynik; Ctrl+C kończy tylko
+czekanie. Naraz działa jedno zadanie, następne czekają w kolejce. Repo jest sprawdzane jeszcze raz,
+gdy przyjdzie ich kolej, więc po zadaniu `blocked`, które zostawiło zmiany, dostaną odmowę i zostaną
+`todo`. Kolejka znika po zatrzymaniu usługi. Wznowienie po limicie dopuszcza
 niezacommitowane zmiany, bo to przerwana praca Fridaya. Jeśli w trakcie zadania zmieni się
 `.gitignore`, zadanie dostaje status `blocked` i nie ma commita.
 
@@ -227,8 +230,8 @@ Rozmowa trwa do przerwy z `JARVIS_SESSION_IDLE_MIN` albo do komendy `/nowa`. Dł
 przychodzą w kilku wiadomościach. Pozostałe komendy to `/start`, `/pomoc` i `/inbox`.
 
 Nową propozycję z Inboxu bot wysyła sam, zwykle w ciągu kilkunastu sekund, z przyciskami
-✅ Zatwierdź i ❌ Odrzuć. Po kliknięciu dopisuje do wiadomości wynik. Zatwierdzenie uruchomienia
-zadania czeka na koniec pracy Fridaya. `/inbox` pokazuje wszystkie oczekujące propozycje, a po
+✅ Zatwierdź i ❌ Odrzuć. Po kliknięciu dopisuje do wiadomości wynik. Zatwierdzone uruchomienie
+trwa w tle albo czeka w kolejce. `/inbox` pokazuje wszystkie oczekujące propozycje, a po
 ponownym starcie bot wysyła je jeszcze raz.
 
 Głosówkę (do 10 minut) bot rozpoznaje lokalnie modelem z `JARVIS_STT_MODEL` i odpowiada tekstem,

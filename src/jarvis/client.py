@@ -11,7 +11,6 @@ SERVICE_DOWN_TEXT = "Jarvis nie działa, uruchom `jarvis serve`."
 TIMEOUT_TEXT = "Jarvis nie odpowiedział na czas. Spróbuj ponownie."
 DEFAULT_TIMEOUT = 10.0
 CHAT_TIMEOUT = 600.0  # tura rozmowy z modelem może trwać kilka minut
-RUN_TIMEOUT = 3900.0  # sesja Fridaya: limit runnera (3600 s) z zapasem
 
 
 class ClientError(Exception):
@@ -56,8 +55,12 @@ class JarvisClient:
         return self._request("GET", f"/tasks/{task_id}")
 
     def run_task(self, task_id: str) -> dict[str, Any]:
-        """Uruchom Fridaya: `{task_id, status, outcome, text, session_id}`."""
-        return self._request("POST", f"/tasks/{task_id}/run", timeout=RUN_TIMEOUT)
+        """Przekaż zadanie Fridayowi (praca w tle): `{run_id, task_id, position}`."""
+        return self._request("POST", f"/tasks/{task_id}/run")
+
+    def runner_state(self) -> dict[str, Any]:
+        """Stan pracy Fridaya: `{current, queue, finished}`."""
+        return self._request("GET", "/runner")
 
     def unblock_task(self, task_id: str) -> dict[str, Any]:
         """Odblokuj zadanie (`blocked → todo`): pola frontmattera zadania."""
@@ -73,8 +76,8 @@ class JarvisClient:
         return self._request("GET", f"/inbox/{proposal_id}")
 
     def approve_proposal(self, proposal_id: str) -> dict[str, Any]:
-        """Zatwierdź propozycję: `{proposal, task, run}`; typ `run` czeka na koniec pracy."""
-        return self._request("POST", f"/inbox/{proposal_id}/approve", timeout=RUN_TIMEOUT)
+        """Zatwierdź propozycję: `{proposal, task, run}`; praca z `run` trwa w tle."""
+        return self._request("POST", f"/inbox/{proposal_id}/approve")
 
     def reject_proposal(self, proposal_id: str) -> dict[str, Any]:
         """Odrzuć propozycję: jej pola po decyzji."""

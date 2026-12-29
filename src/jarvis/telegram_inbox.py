@@ -91,7 +91,7 @@ class InboxPanel:
             return
         self._deciding.add(data.proposal_id)
         try:
-            await _acknowledge(query)  # od razu, bo praca Fridaya może trwać długo
+            await _acknowledge(query)  # od razu, zanim odpowie usługa
             await _edit(query, WORKING_TEXTS[data.action])
             result, pending = await self._execute(data)
             keyboard = _keyboard(data.proposal_id) if pending else None
@@ -160,12 +160,14 @@ def _keyboard(proposal_id: str) -> InlineKeyboardMarkup:
 
 
 def _approval_text(reply: dict[str, Any]) -> str:
-    """Wynik zatwierdzenia: utworzone zadanie albo status po pracy Fridaya."""
+    """Wynik zatwierdzenia: utworzone zadanie albo start pracy Fridaya."""
     text = DECISION_TEXTS["approved"]
     if task := reply["task"]:
         return f"{text} Utworzono zadanie {task['id']}."
     if run := reply["run"]:
-        return f"{text} Praca nad {run['task_id']} skończona, status: {run['status']}."
+        if run["position"]:
+            return f"{text} {run['task_id']} czeka w kolejce, zadań przed nim: {run['position']}."
+        return f"{text} Friday zaczyna {run['task_id']}."
     return text
 
 
