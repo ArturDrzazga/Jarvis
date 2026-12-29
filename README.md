@@ -167,8 +167,12 @@ Otwiera okno z rozmową, zadaniami, Inboxem, statusem i raportami. Token bierze 
 Windows i [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), który
 Windows 11 ma zwykle od razu.
 
-Jeśli usługa już działa, okno z niej korzysta i zostawia ją po zamknięciu. Jeśli nie, aplikacja
-uruchamia ją sama i zatrzymuje po zamknięciu okna. Wtedy tracą ją też inni klienci (np. bot
+Zamknięcie okna chowa je do zasobnika (ikona obok zegara, czasem pod strzałką „Pokaż ukryte
+ikony”), a aplikacja działa dalej. Kliknięcie ikony otwiera okno, a prawy przycisk myszy menu:
+Otwórz, Nowa rozmowa, Status, Zakończ. Aplikację kończy dopiero „Zakończ” albo Ctrl+C.
+
+Jeśli usługa już działa, aplikacja z niej korzysta i zostawia ją po zakończeniu. Jeśli nie,
+uruchamia ją sama i zatrzymuje, gdy kończy pracę. Wtedy tracą ją też inni klienci (np. bot
 Telegram), a zadanie, nad którym pracuje Friday, dostaje status `blocked`.
 
 ## Inbox

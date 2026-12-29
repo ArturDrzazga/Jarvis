@@ -73,7 +73,7 @@ def serve() -> None:
 
 @app.command("app")
 def desktop_app() -> None:
-    """Otwórz okno aplikacji; bez działającej usługi uruchom ją na czas działania okna."""
+    """Otwórz okno aplikacji z ikoną w zasobniku; bez działającej usługi uruchom też ją."""
     from jarvis.desktop import DesktopError, run_app  # import tu: biblioteka okna
 
     client = make_client()

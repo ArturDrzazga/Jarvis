@@ -181,7 +181,7 @@ class FakeEvent:
 @pytest.fixture
 def window(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Atrapa pywebview; `renderer` to silnik, który biblioteka wybierze."""
-    state: dict[str, Any] = {"renderer": desktop.RENDERER, "shown": False}
+    state: dict[str, Any] = {"renderer": desktop.RENDERER, "shown": False, "tray": []}
     initialized = FakeEvent()
 
     def create_window(title: str, url: str, **options: Any) -> SimpleNamespace:
@@ -191,8 +191,15 @@ def window(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     def start(**options: Any) -> None:
         state["start"] = options
+        state["tray"].append("window")
         state["shown"] = all(handler(state["renderer"]) for handler in initialized.handlers)
 
+    def fake_tray(_: SimpleNamespace) -> SimpleNamespace:
+        return SimpleNamespace(
+            start=lambda: state["tray"].append("start"), stop=lambda: state["tray"].append("stop")
+        )
+
+    monkeypatch.setattr(desktop, "Tray", fake_tray)
     monkeypatch.setattr(desktop.webview, "create_window", create_window)
     monkeypatch.setattr(desktop.webview, "start", start)
     return state
@@ -204,6 +211,11 @@ def test_window_shows_app_without_token_in_url(window: dict[str, Any]) -> None:
     assert window["url"] == f"{BASE_URL}/app/"
     assert window["start"] == {"gui": "edgechromium"}  # bez `debug`, z prywatnym trybem
     assert window["options"]["js_api"].get_token() == TOKEN
+
+
+def test_tray_icon_lives_as_long_as_window(window: dict[str, Any]) -> None:
+    desktop.open_window(BASE_URL, TOKEN)
+    assert window["tray"] == ["start", "window", "stop"]
 
 
 def test_window_needs_webview2(window: dict[str, Any]) -> None:
@@ -223,6 +235,7 @@ def test_window_library_error_is_reported(
     monkeypatch.setattr(desktop.webview, "start", fail)
     with pytest.raises(desktop.DesktopError, match="brak pythonnet"):
         desktop.open_window(BASE_URL, TOKEN)
+    assert window["tray"] == ["start", "stop"]
 
 
 # --- komenda ---

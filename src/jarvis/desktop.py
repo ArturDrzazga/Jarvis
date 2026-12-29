@@ -1,4 +1,4 @@
-"""Aplikacja desktopowa (`jarvis app`): okno ze stroną `/app` i usługa na czas jego działania."""
+"""Aplikacja desktopowa (`jarvis app`): okno ze stroną `/app`, ikona i usługa na ich czas."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import webview
 from webview.errors import WebViewException
 
 from jarvis.client import ClientError, JarvisClient
+from jarvis.tray import Tray
 
 RENDERER = "edgechromium"  # WebView2; stary MSHTML nie obsłuży tej strony
 WINDOW_SIZE = (1100, 760)
@@ -75,7 +76,7 @@ def _origin(url: str) -> tuple[str, str, int] | None:
 
 
 def run_app(client: JarvisClient, base_url: str, token: str) -> None:
-    """Pokaż okno aplikacji i wróć po jego zamknięciu; usługa działa co najmniej tak długo."""
+    """Pokaż okno aplikacji i wróć po jej zakończeniu; usługa działa co najmniej tak długo."""
     with running_service(client):
         open_window(base_url, token)
 
@@ -129,7 +130,7 @@ def _wait_until_started(server: Server, thread: threading.Thread) -> None:
 
 
 def open_window(base_url: str, token: str) -> None:
-    """Otwórz okno ze stroną `/app` i czekaj na jego zamknięcie (tylko w głównym wątku)."""
+    """Otwórz okno i ikonę w zasobniku; czekaj na „Zakończ” (tylko w głównym wątku)."""
     url = f"{base_url}/app/"
     bridge = AppBridge(base_url, token)
     window = webview.create_window(
@@ -151,9 +152,13 @@ def open_window(base_url: str, token: str) -> None:
         return renderer == RENDERER
 
     window.events.initialized += check_renderer
+    tray = Tray(window)
+    tray.start()
     try:
         webview.start(gui=RENDERER)
     except WebViewException as exc:
         raise DesktopError(WINDOW_FAILED_TEXT.format(error=exc)) from None
+    finally:
+        tray.stop()
     if renderers != [RENDERER]:
         raise DesktopError(NO_RENDERER_TEXT.format(url=url))

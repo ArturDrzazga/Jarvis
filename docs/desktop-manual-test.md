@@ -115,7 +115,24 @@ uruchomionej przez aplikację, a 49–51 usługi uruchomionej wcześniej.
 | 45 | `uv run jarvis app` | Po chwili otwiera się ciemne okno „Jarvis” od razu z rozmową, bez pytania o token | |
 | 46 | Wyślij wiadomość i zaznacz odpowiedź myszą | Jarvis odpowiada, tekst da się skopiować | |
 | 47 | W drugim terminalu `uv run jarvis usage` | Licznik: usługa działa razem z oknem | |
-| 48 | Zamknij okno i powtórz `uv run jarvis usage` | Komenda `app` kończy się po kilku sekundach, potem „Jarvis nie działa…” | |
+| 48 | Kliknij „Zakończ” w menu ikony w zasobniku i powtórz `uv run jarvis usage` | Komenda `app` kończy się po kilku sekundach, potem „Jarvis nie działa…” | |
 | 49 | `uv run jarvis serve`, a w drugim terminalu `uv run jarvis app` | Okno otwiera się i korzysta z działającej usługi | |
-| 50 | Zamknij okno i uruchom `uv run jarvis usage` | Licznik: usługa nadal działa | |
+| 50 | Kliknij „Zakończ” w menu ikony i uruchom `uv run jarvis usage` | Licznik: usługa nadal działa | |
 | 51 | Zatrzymaj usługę (Ctrl+C) | Terminal `serve` kończy pracę jak zwykle | |
+
+## 9. Ikona w zasobniku
+
+Zacznij bez działającej usługi. Ikona jest obok zegara, czasem pod strzałką „Pokaż ukryte ikony”.
+
+| Nr | Krok | Oczekiwany wynik | OK? |
+|---:|---|---|---|
+| 52 | `uv run jarvis app` | Obok okna pojawia się ikona z literą J i podpowiedzią „Jarvis” | |
+| 53 | Wyślij wiadomość i zamknij okno krzyżykiem | Okno znika także z paska zadań, ikona zostaje, komenda działa dalej | |
+| 54 | Kliknij ikonę | Okno wraca z tą samą rozmową | |
+| 55 | Zminimalizuj okno i wybierz „Otwórz” z menu (prawy przycisk myszy) | Okno wraca na wierzch | |
+| 56 | Zamknij okno i wybierz „Status” | Okno otwiera się na widoku „Status” | |
+| 57 | Zamknij okno i wybierz „Nowa rozmowa” | Okno otwiera się na pustej rozmowie | |
+| 58 | Wyślij wiadomość i przed odpowiedzią wybierz „Nowa rozmowa” | Widać rozmowę i oczekiwanie; trwająca rozmowa nie jest czyszczona | |
+| 59 | Zamknij okno i wybierz „Zakończ” | Ikona znika, komenda kończy się po kilku sekundach | |
+| 60 | Uruchom `uv run jarvis app` jeszcze raz i naciśnij Ctrl+C w terminalu | Okno i ikona znikają, komenda się kończy | |
+| 61 | Przy schowanym oknie wyloguj się z Windows | Jarvis nie wstrzymuje wylogowania | |

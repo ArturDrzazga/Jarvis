@@ -55,8 +55,11 @@ zmiany z 7.0. Różnią się m.in. bezpieczeństwem mostu do Pythona (punkt 4).
 - Pozycja menu z `default=True` działa też po kliknięciu samej ikony.
 - Handler `window.events.closing`, który woła `window.hide()` i zwraca `False`, chowa okno zamiast
   je zamknąć. Strona działa dalej, a `window.show()` z menu przywraca okno (sprawdzone).
-- **Pułapka:** `window.destroy()` też wywołuje `closing` (sprawdzone). „Zakończ” musi najpierw
-  ustawić flagę wyjścia, inaczej okno tylko się schowa.
+- `closing` nie podaje powodu, więc wstrzymywałby też wylogowanie z Windows i Ctrl+C. Dlatego
+  `tray.py` używa zdarzenia WinForms `FormClosing` (`window.native`) i chowa okno tylko przy
+  `CloseReason` równym `UserClosing`.
+- **Pułapka:** `window.destroy()` też wywołuje `closing` i `FormClosing` (sprawdzone). „Zakończ”
+  musi najpierw ustawić flagę wyjścia, inaczej okno tylko się schowa.
 - „Zakończ”: flaga, `icon.stop()`, `window.destroy()`. Potem `webview.start` wraca i proces kończy
   się sam, z kodem 0 (sprawdzone). Po powrocie z `start` jest miejsce na zatrzymanie usługi, jeśli
   uruchomiła ją aplikacja.
@@ -115,5 +118,6 @@ Pokazuje wtedy pole typu `password` na token; po odświeżeniu trzeba go wpisać
 - **21.2:** `/app` to pliki statyczne bez sekretów, serwowane bez tokenu. Pozostałe endpointy poza
   `/health` nadal go wymagają. Interfejs i API mają ten sam adres, więc CORS jest niepotrzebny.
 - **24.1:** okno w głównym wątku. Czy usługa działa, można sprawdzić przez `GET /health`.
-- **24.2:** flaga wyjścia i kolejność zamykania z punktu 3. „Nowa rozmowa” może wywołać funkcję
-  strony przez `window.evaluate_js()`, także przy schowanym oknie.
+- **24.2:** flaga wyjścia i kolejność zamykania z punktu 3. „Nowa rozmowa” wywołuje funkcję
+  strony przez `window.run_js()`. `evaluate_js()` używa `eval`, którego zabrania
+  `Content-Security-Policy` strony.

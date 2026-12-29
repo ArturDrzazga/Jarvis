@@ -103,6 +103,13 @@ function showView(name) {
   if (name === "reports") refreshReports();
 }
 
+/** Pokaż widok wybrany w menu ikony (tray.py); przed zalogowaniem zostaje formularz tokenu. */
+function openFromTray(name, fresh = false) {
+  if (token === null) return;
+  showView(name);
+  if (fresh) newConversation();
+}
+
 // --- rozmowa ---
 
 /** Dodaj wpis; `textContent` sprawia, że HTML i linki z odpowiedzi zostają zwykłym tekstem. */
