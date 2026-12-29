@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from jarvis.inbox import InboxStore, parse_run_target, parse_task_draft
 from jarvis.tasks import TaskStore
 from jarvis.tools import TOOL_NAMES, build_tools
 
@@ -18,8 +19,13 @@ def store(tmp_path: Path) -> TaskStore:
     return TaskStore(tmp_path, clock=lambda: NOW)
 
 
+@pytest.fixture
+def inbox(tmp_path: Path) -> InboxStore:
+    return InboxStore(tmp_path, clock=lambda: NOW)
+
+
 def call(store: TaskStore, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    tools = {t.name: t for t in build_tools(store)}
+    tools = {t.name: t for t in build_tools(store, InboxStore(store.active_dir.parents[1]))}
     return asyncio.run(tools[name].handler(args))
 
 
@@ -28,8 +34,89 @@ def text(result: dict[str, Any]) -> str:
 
 
 def test_tool_names() -> None:
-    assert tuple(t.name for t in build_tools(TaskStore(Path("unused")))) == TOOL_NAMES
-    assert TOOL_NAMES == ("create_task", "list_tasks", "show_task")
+    unused = Path("unused")
+    assert tuple(t.name for t in build_tools(TaskStore(unused), InboxStore(unused))) == TOOL_NAMES
+    assert TOOL_NAMES == (
+        "propose_task",
+        "propose_run",
+        "create_task",
+        "list_tasks",
+        "show_task",
+    )
+
+
+def test_propose_task_creates_only_proposal(store: TaskStore, inbox: InboxStore) -> None:
+    args = {"title": "Dodaj test", "goal": "Pokrycie.\r\nDrugi wiersz.", "criteria": "- [ ] test"}
+    result = call(store, "propose_task", args)
+    assert "is_error" not in result
+    assert "P-0001: Dodaj test" in text(result)
+    assert store.list() == []
+    proposal = inbox.get("P-0001")
+    assert (proposal.type, proposal.status) == ("task", "pending")
+    draft = parse_task_draft(proposal.content)
+    assert (draft.title, draft.goal, draft.criteria, draft.notes) == (
+        "Dodaj test",
+        "Pokrycie.\nDrugi wiersz.",
+        "- [ ] test",
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"title": "", "goal": "g", "criteria": "c"},
+        {"title": "A", "goal": " ", "criteria": "c"},
+        {"title": "A", "goal": "g"},
+        {"title": "A", "goal": None, "criteria": "c"},
+        {"title": "A\nB", "goal": "g", "criteria": "c"},
+        {"title": "A\rB", "goal": "g", "criteria": "c"},
+        {"title": "A", "goal": "g\n\n## Kontekst\nx", "criteria": "c"},
+        {"title": "A", "goal": "g\n\n## Notatki\nx", "criteria": "c"},
+        {"title": "A", "goal": "g", "criteria": "c\n## Log wykonania\nx"},
+    ],
+)
+def test_propose_task_invalid_values(
+    store: TaskStore, inbox: InboxStore, args: dict[str, Any]
+) -> None:
+    result = call(store, "propose_task", args)
+    assert result["is_error"] is True
+    assert inbox.list() == []
+
+
+@pytest.mark.parametrize("status", ["todo", "blocked"])
+def test_propose_run_does_not_run(store: TaskStore, inbox: InboxStore, status: str) -> None:
+    store.create("Pierwsze", goal="g", criteria="c")
+    if status != "todo":
+        store.update_status("T-0001", status)
+    before = store.get("T-0001")
+    result = call(store, "propose_run", {"task_id": "T-0001"})
+    assert "is_error" not in result
+    assert "P-0001" in text(result)
+    proposal = inbox.get("P-0001")
+    assert (proposal.type, proposal.status) == ("run", "pending")
+    assert proposal.content == "T-0001 — Pierwsze"
+    assert parse_run_target(proposal.content) == "T-0001"
+    assert store.get("T-0001") == before
+
+
+@pytest.mark.parametrize("task_id", ["T-0009", "../x", ""])
+def test_propose_run_missing_task(store: TaskStore, inbox: InboxStore, task_id: str) -> None:
+    result = call(store, "propose_run", {"task_id": task_id})
+    assert result["is_error"] is True
+    assert text(result) == f"Nie ma zadania {task_id}."
+    assert inbox.list() == []
+
+
+@pytest.mark.parametrize("steps", [["in_progress"], ["in_progress", "review", "done"]])
+def test_propose_run_refuses_status(store: TaskStore, inbox: InboxStore, steps: list[str]) -> None:
+    store.create("Pierwsze", goal="g", criteria="c")
+    for status in steps:
+        store.update_status("T-0001", status)
+    result = call(store, "propose_run", {"task_id": "T-0001"})
+    assert result["is_error"] is True
+    assert steps[-1] in text(result)
+    assert inbox.list() == []
 
 
 def test_create_task(store: TaskStore) -> None:

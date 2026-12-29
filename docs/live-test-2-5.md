@@ -66,7 +66,7 @@ W miejsce `T-0001` wpisz id, które poda Jarvis.
 
 | Nr | Krok | Oczekiwany wynik | OK? |
 |---:|---|---|---|
-| 10 | `uv run jarvis chat "Załóż zadanie: funkcja slugify(text) w pakiecie friday_test. Kryteria: małe litery, polskie znaki zamienione na łacińskie, odstępy na myślniki, testy w tests/, pytest i ruff przechodzą."` | Jarvis podaje id nowego zadania | |
+| 10 | `uv run jarvis chat "Utwórz zadanie: funkcja slugify(text) w pakiecie friday_test. Kryteria: małe litery, polskie znaki zamienione na łacińskie, odstępy na myślniki, testy w tests/, pytest i ruff przechodzą."` | Jarvis podaje id nowego zadania | |
 | 11 | `uv run jarvis task show T-0001` | Status `todo`, cel i kryteria zgodne z prośbą | |
 | 12 | W `friday-test` utwórz plik `brudny.txt`, potem `uv run jarvis run T-0001` | Odmowa: niezacommitowane zmiany; zadanie nadal `todo` | |
 | 13 | Usuń `brudny.txt` i powtórz `uv run jarvis run T-0001` | Po kilku–kilkunastu minutach status `done` | |

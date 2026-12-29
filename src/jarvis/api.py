@@ -327,8 +327,11 @@ def build_app(settings: Settings) -> FastAPI:
     if not settings.local_token:
         raise SystemExit(MISSING_TOKEN_TEXT)
     store = TaskStore(settings.vault_dir)
+    inbox = InboxStore(settings.vault_dir)
     usage = UsageLog(settings.log_dir)
-    engine = ConversationEngine(store, settings.private_dir, usage, model=settings.chat_model)
+    engine = ConversationEngine(
+        store, inbox, settings.private_dir, usage, model=settings.chat_model
+    )
     reviewer = Reviewer(usage, settings.friday_workdir, settings.private_dir)
     runner = FridayRunner(
         store,
@@ -338,7 +341,6 @@ def build_app(settings: Settings) -> FastAPI:
         reviewer=reviewer,
         branch=settings.friday_branch,
     )
-    inbox = InboxStore(settings.vault_dir)
     return create_app(engine, runner, store, inbox, usage, settings.local_token)
 
 

@@ -9,6 +9,7 @@ import pytest
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock
 
 from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
+from jarvis.inbox import InboxStore
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -40,6 +41,7 @@ class FakeQuery:
 def make_engine(tmp_path: Path, fake: FakeQuery, model: str | None = None) -> ConversationEngine:
     return ConversationEngine(
         TaskStore(tmp_path / "vault"),
+        InboxStore(tmp_path / "vault"),
         tmp_path / "private",
         UsageLog(tmp_path / "logs"),
         query_fn=fake,
@@ -78,6 +80,13 @@ def test_default_prompt_describes_conversation_style() -> None:
     assert "zapytaj, czy rozwinąć" in DEFAULT_SYSTEM_PROMPT
 
 
+def test_default_prompt_describes_proposals() -> None:
+    assert "propozycję narzędziem propose_task" in DEFAULT_SYSTEM_PROMPT
+    assert "create_task używaj tylko wtedy, gdy użytkownik wyraźnie" in DEFAULT_SYSTEM_PROMPT
+    assert "Nigdy nie uruchamiasz zadania" in DEFAULT_SYSTEM_PROMPT
+    assert "propose_run" in DEFAULT_SYSTEM_PROMPT
+
+
 def test_tool_list_is_exact(tmp_path: Path) -> None:
     options = make_engine(tmp_path, FakeQuery()).options()
     assert options.tools == ["WebSearch", "WebFetch"]
@@ -87,6 +96,8 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
         [
             "WebSearch",
             "WebFetch",
+            "mcp__jarvis__propose_task",
+            "mcp__jarvis__propose_run",
             "mcp__jarvis__create_task",
             "mcp__jarvis__list_tasks",
             "mcp__jarvis__show_task",

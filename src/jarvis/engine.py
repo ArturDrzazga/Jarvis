@@ -22,6 +22,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import McpSdkServerConfig
 
+from jarvis.inbox import InboxStore
 from jarvis.tasks import TaskStore
 from jarvis.tools import SERVER_NAME, TOOL_NAMES, build_tools
 from jarvis.usage import UsageLog
@@ -34,7 +35,14 @@ Styl rozmowy:
 Rozmawiaj jak człowiek z człowiekiem, zwykle w 1–3 zdaniach. Pisz zwykłym tekstem: bez list, \
 nagłówków, pogrubień, linków i źródeł, chyba że użytkownik wprost o nie poprosi, na przykład \
 „rozpisz” albo „podaj źródła”. Gdy temat jest szeroki, odpowiedz krótko na sedno i zapytaj, \
-czy rozwinąć."""
+czy rozwinąć.
+
+Zadania:
+Sam nie wykonujesz zadań. Gdy z rozmowy wynika, że coś trzeba zrobić, zapisz propozycję \
+narzędziem propose_task z jasnym celem i kryteriami ukończenia. Narzędzia create_task używaj \
+tylko wtedy, gdy użytkownik wyraźnie poleci „utwórz zadanie”. Nigdy nie uruchamiasz zadania: \
+możesz najwyżej zaproponować uruchomienie narzędziem propose_run. O zatwierdzeniu propozycji \
+decyduje użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopóki jej nie zatwierdzi."""
 BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
 ALLOWED_TOOLS = (*BUILTIN_TOOLS, *(f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES))
@@ -164,6 +172,7 @@ class ConversationEngine:
 
     Każde wywołanie modelu trafia do licznika `usage`. Błąd limitu lub sieci
     nie przerywa działania: `chat` zwraca wtedy komunikat po polsku.
+    `inbox` musi być tym samym obiektem, którego używa API usługi (blokada jest w pamięci).
     `model` dotyczy tylko rozmowy (`JARVIS_CHAT_MODEL`); `None` to domyślny model SDK.
     `query_fn` domyślnie to `claude_agent_sdk.query` (w testach można podać atrapę).
     """
@@ -171,13 +180,14 @@ class ConversationEngine:
     def __init__(
         self,
         store: TaskStore,
+        inbox: InboxStore,
         private_dir: Path,
         usage: UsageLog,
         query_fn: QueryFn = query,
         model: str | None = None,
     ) -> None:
         self.system_prompt = load_system_prompt(private_dir)
-        self.server = create_sdk_mcp_server(name=SERVER_NAME, tools=build_tools(store))
+        self.server = create_sdk_mcp_server(name=SERVER_NAME, tools=build_tools(store, inbox))
         self.usage = usage
         self.model = model
         self._query = query_fn

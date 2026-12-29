@@ -99,6 +99,26 @@ def parse_task_draft(content: str) -> TaskDraft:
     return TaskDraft(title, sections["goal"], sections["criteria"], sections["notes"])
 
 
+def format_task_draft(draft: TaskDraft) -> str:
+    """Zapisz zadanie jako treść propozycji `task`, którą odczyta `parse_task_draft`.
+
+    Rzuca `ProposalContentError`, gdy czegoś brakuje albo odczyt dałby inne zadanie
+    (np. linia `## Notatki` w celu zaczęłaby nową sekcję).
+    """
+    content = (
+        f"{TITLE_PREFIX}{draft.title}\n\n## Cel\n\n{draft.goal}\n\n"
+        f"## Kryteria ukończenia\n\n{draft.criteria}"
+    )
+    if draft.notes:
+        content += f"\n\n## Notatki\n\n{draft.notes}"
+    if parse_task_draft(content) != draft:
+        raise ProposalContentError(
+            "Treść zadania nie może zawierać linii zaczynających się od '## '; "
+            "użyj '### ' albo zwykłego tekstu."
+        )
+    return content
+
+
 def parse_run_target(content: str) -> str:
     """Odczytaj ID zadania z propozycji `run`: treść musi się od niego zaczynać."""
     found = RUN_TARGET.match(content.strip())

@@ -1,4 +1,4 @@
-"""Narzędzia Jarvisa dla modelu: tworzenie, lista i podgląd zadań w vaulcie."""
+"""Narzędzia Jarvisa dla modelu: zadania w vaulcie i propozycje w Inboxie."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from typing import Any
 
 from claude_agent_sdk import SdkMcpTool, tool
 
+from jarvis.inbox import InboxStore, TaskDraft, format_task_draft
 from jarvis.tasks import (
     PRIORITIES,
     STATUSES,
@@ -16,17 +17,40 @@ from jarvis.tasks import (
 )
 
 SERVER_NAME = "jarvis"
-TOOL_NAMES = ("create_task", "list_tasks", "show_task")
+TOOL_NAMES = ("propose_task", "propose_run", "create_task", "list_tasks", "show_task")
+# `blocked` da się uruchomić tylko po przerwaniu przez limit; sprawdza to runner po zatwierdzeniu.
+RUNNABLE_STATUSES = ("todo", "blocked")
 
+PROPOSE_TASK_DESCRIPTION = (
+    "Zaproponuj zadanie dla Fridaya z celem i kryteriami. Propozycja trafia do Inboxu, a zadanie "
+    "powstaje dopiero, gdy użytkownik ją zatwierdzi. To domyślny sposób zgłaszania zadań."
+)
+PROPOSE_RUN_DESCRIPTION = (
+    "Zaproponuj uruchomienie istniejącego zadania. Propozycja trafia do Inboxu, a zadanie rusza "
+    "dopiero, gdy użytkownik ją zatwierdzi."
+)
+CREATE_TASK_DESCRIPTION = (
+    "Utwórz od razu zadanie dla Fridaya z celem i kryteriami. Tylko na wyraźne polecenie "
+    "użytkownika „utwórz zadanie”; w pozostałych przypadkach użyj propose_task."
+)
+
+TASK_PROPERTIES: dict[str, Any] = {
+    "title": {"type": "string", "description": "Krótki tytuł zadania w jednej linii."},
+    "goal": {"type": "string", "description": "Cel: co ma powstać i po co."},
+    "criteria": {
+        "type": "string",
+        "description": "Kryteria ukończenia jako lista Markdown (- [ ] ...).",
+    },
+}
+PROPOSE_TASK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": TASK_PROPERTIES,
+    "required": ["title", "goal", "criteria"],
+}
 CREATE_TASK_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "title": {"type": "string", "description": "Krótki tytuł zadania w jednej linii."},
-        "goal": {"type": "string", "description": "Cel: co ma powstać i po co."},
-        "criteria": {
-            "type": "string",
-            "description": "Kryteria ukończenia jako lista Markdown (- [ ] ...).",
-        },
+        **TASK_PROPERTIES,
         "priority": {"type": "string", "enum": list(PRIORITIES)},
     },
     "required": ["title", "goal", "criteria"],
@@ -37,17 +61,28 @@ LIST_TASKS_SCHEMA: dict[str, Any] = {
         "status": {"type": "string", "enum": list(STATUSES), "description": "Opcjonalny filtr."},
     },
 }
-SHOW_TASK_SCHEMA: dict[str, Any] = {
+TASK_ID_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"task_id": {"type": "string", "description": "Identyfikator, np. T-0001."}},
     "required": ["task_id"],
 }
 
 
-def build_tools(store: TaskStore) -> list[SdkMcpTool[Any]]:
-    """Zwróć narzędzia `create_task`, `list_tasks`, `show_task` działające na `store`."""
+def build_tools(store: TaskStore, inbox: InboxStore) -> list[SdkMcpTool[Any]]:
+    """Zwróć narzędzia z `TOOL_NAMES`: zadania w `store`, propozycje w `inbox`.
 
-    @tool("create_task", "Utwórz zadanie dla Fridaya z celem i kryteriami.", CREATE_TASK_SCHEMA)
+    Żadne narzędzie nie uruchamia zadania ani nie zatwierdza propozycji.
+    """
+
+    @tool("propose_task", PROPOSE_TASK_DESCRIPTION, PROPOSE_TASK_SCHEMA)
+    async def propose_task(args: dict[str, Any]) -> dict[str, Any]:
+        return propose_task_result(inbox, args)
+
+    @tool("propose_run", PROPOSE_RUN_DESCRIPTION, TASK_ID_SCHEMA)
+    async def propose_run(args: dict[str, Any]) -> dict[str, Any]:
+        return propose_run_result(store, inbox, args)
+
+    @tool("create_task", CREATE_TASK_DESCRIPTION, CREATE_TASK_SCHEMA)
     async def create_task(args: dict[str, Any]) -> dict[str, Any]:
         return create_task_result(store, args)
 
@@ -55,11 +90,46 @@ def build_tools(store: TaskStore) -> list[SdkMcpTool[Any]]:
     async def list_tasks(args: dict[str, Any]) -> dict[str, Any]:
         return list_tasks_result(store, args)
 
-    @tool("show_task", "Pokaż pełną treść zadania.", SHOW_TASK_SCHEMA)
+    @tool("show_task", "Pokaż pełną treść zadania.", TASK_ID_SCHEMA)
     async def show_task(args: dict[str, Any]) -> dict[str, Any]:
         return show_task_result(store, args)
 
-    return [create_task, list_tasks, show_task]
+    return [propose_task, propose_run, create_task, list_tasks, show_task]
+
+
+def propose_task_result(inbox: InboxStore, args: dict[str, Any]) -> dict[str, Any]:
+    """Zapisz w Inboxie propozycję zadania; niepełna lub błędna treść to błąd."""
+    draft = TaskDraft(
+        title=_text_arg(args, "title"),
+        goal=_text_arg(args, "goal"),
+        criteria=_text_arg(args, "criteria"),
+    )
+    try:
+        proposal = inbox.create("task", format_task_draft(draft))
+    except ValueError as exc:  # także ProposalContentError
+        return _error(str(exc))
+    return _text(
+        f"Zapisano propozycję zadania {proposal.id}: {draft.title}. "
+        "Zadanie powstanie, gdy użytkownik ją zatwierdzi."
+    )
+
+
+def propose_run_result(store: TaskStore, inbox: InboxStore, args: dict[str, Any]) -> dict[str, Any]:
+    """Zapisz w Inboxie propozycję uruchomienia istniejącego zadania."""
+    task_id = str(args.get("task_id", "")).strip()
+    try:
+        task = store.get(task_id)
+        if task.status not in RUNNABLE_STATUSES:
+            return _error(f"Zadania {task_id} nie można uruchomić: status '{task.status}'.")
+        proposal = inbox.create("run", f"{task.id} — {task.title}")
+    except TaskNotFoundError:
+        return _error(f"Nie ma zadania {task_id}.")
+    except ValueError as exc:  # także TaskFormatError
+        return _error(str(exc))
+    return _text(
+        f"Zapisano propozycję {proposal.id}: uruchomienie {task.id} ({task.title}). "
+        "Zadanie ruszy, gdy użytkownik ją zatwierdzi."
+    )
 
 
 def create_task_result(store: TaskStore, args: dict[str, Any]) -> dict[str, Any]:
@@ -101,6 +171,12 @@ def show_task_result(store: TaskStore, args: dict[str, Any]) -> dict[str, Any]:
     except TaskFormatError as exc:
         return _error(str(exc))
     return _text(serialize_task(task))
+
+
+def _text_arg(args: dict[str, Any], name: str) -> str:
+    """Argument tekstowy bez białych znaków na brzegach i z końcami linii `\\n`."""
+    text = str(args.get(name) or "")
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def _text(text: str) -> dict[str, Any]:

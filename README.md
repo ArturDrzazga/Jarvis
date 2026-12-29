@@ -18,8 +18,11 @@ usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvi
 ```
 
 - **Jarvis** rozmawia po polsku, może szukać w internecie (narzędzia wbudowane w Agent SDK)
-  i zakłada zadania jako notatki Markdown w vaulcie Obsidiana
+  i prowadzi zadania jako notatki Markdown w vaulcie Obsidiana
   (`<vault>/20 Zadania/Aktywne/`, format w [`docs/task-format.md`](docs/task-format.md)).
+  Zadania i ich uruchomienie proponuje w `<vault>/00 Inbox/`
+  ([`docs/inbox-format.md`](docs/inbox-format.md)), a decyzję podejmuje użytkownik. Od razu
+  tworzy zadanie tylko na wyraźne polecenie „utwórz zadanie”; sam nigdy żadnego nie uruchamia.
 - **Friday** to agent programistyczny. Na komendę bierze zadanie `todo`, pracuje w swoim
   katalogu roboczym, a niezależny **recenzent** sprawdza wynik. Po zatwierdzeniu zmiany są
   commitowane, po trzech odrzuceniach zadanie dostaje status `blocked`.
@@ -120,7 +123,7 @@ uv run jarvis serve
 Pozostałe komendy łączą się z usługą przez HTTP:
 
 ```bash
-uv run jarvis chat "Załóż zadanie: dodać testy do modułu X"   # jedna wiadomość
+uv run jarvis chat "Utwórz zadanie: dodać testy do modułu X"  # jedna wiadomość
 uv run jarvis chat                                            # rozmowa do pustej linii lub „koniec”
 uv run jarvis chat --session <id> "A co z terminem?"          # kontynuacja rozmowy
 uv run jarvis task list                                       # wszystkie zadania

@@ -120,9 +120,10 @@ Trzy różne opcje, łatwo je pomylić:
   ```python
   ClaudeAgentOptions(
       tools=["WebSearch", "WebFetch"],            # jedyne wbudowane
-      mcp_servers={"jarvis": jarvis_server},       # create_task, list_tasks, show_task
+      mcp_servers={"jarvis": jarvis_server},       # narzędzia z jarvis.tools
       strict_mcp_config=True,                      # żadnych obcych serwerów MCP
-      allowed_tools=["WebSearch", "WebFetch", "mcp__jarvis__create_task",
+      allowed_tools=["WebSearch", "WebFetch", "mcp__jarvis__propose_task",
+                     "mcp__jarvis__propose_run", "mcp__jarvis__create_task",
                      "mcp__jarvis__list_tasks", "mcp__jarvis__show_task"],
       permission_mode="dontAsk",                   # reszta odrzucana
       setting_sources=[],                          # patrz punkt 8

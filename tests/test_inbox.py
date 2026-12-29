@@ -17,6 +17,8 @@ from jarvis.inbox import (
     ProposalDecidedError,
     ProposalFormatError,
     ProposalNotFoundError,
+    TaskDraft,
+    format_task_draft,
     parse_proposal,
     parse_run_target,
     parse_task_draft,
@@ -352,6 +354,12 @@ GOOD_DRAFT = "# Tytuł\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy"
 def test_bad_task_draft_is_rejected(content: str) -> None:
     with pytest.raises(ProposalContentError):
         parse_task_draft(content)
+
+
+@pytest.mark.parametrize("notes", ["", "Uwaga."])
+def test_task_draft_round_trip(notes: str) -> None:
+    draft = TaskDraft("Tytuł", "Cel.\n\n### Szczegóły\n\nx", "- testy", notes)
+    assert parse_task_draft(format_task_draft(draft)) == draft
 
 
 @pytest.mark.parametrize("content", ["T-0007", "\nT-0007 — opis i T-0008", "T-0007: opis"])

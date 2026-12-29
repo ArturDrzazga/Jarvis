@@ -534,6 +534,19 @@ def test_build_app_with_token(tmp_path: Path) -> None:
     assert client.get("/tasks").status_code == 401
 
 
+def test_build_app_shares_one_inbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Blokada Inboxu jest w pamięci, więc narzędzia Jarvisa i API muszą mieć ten sam obiekt."""
+    engine_inbox: list[object] = []
+    app_inbox: list[object] = []
+    monkeypatch.setattr(
+        api, "ConversationEngine", lambda store, inbox, *args, **kw: engine_inbox.append(inbox)
+    )
+    monkeypatch.setattr(api, "create_app", lambda *args: app_inbox.append(args[3]))
+    build_app(_settings(tmp_path, TOKEN))
+    assert isinstance(app_inbox[0], InboxStore)
+    assert engine_inbox[0] is app_inbox[0]
+
+
 def test_chat_model_reaches_only_conversation_engine(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

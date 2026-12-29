@@ -8,6 +8,7 @@ import pytest
 from jarvis.config import REPO_DIR
 from jarvis.engine import ConversationEngine
 from jarvis.guard import ensure_subscription_only
+from jarvis.inbox import InboxStore
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -17,7 +18,9 @@ pytestmark = pytest.mark.live
 def test_conversation_creates_task(tmp_path: Path) -> None:
     ensure_subscription_only()
     store = TaskStore(tmp_path)
-    engine = ConversationEngine(store, REPO_DIR / "private", UsageLog(tmp_path / "logs"))
+    engine = ConversationEngine(
+        store, InboxStore(tmp_path), REPO_DIR / "private", UsageLog(tmp_path / "logs")
+    )
     reply = asyncio.run(
         engine.chat(
             "Utwórz od razu, bez dopytywania, zadanie dla Fridaya. Tytuł: Dodaj plik CHANGELOG.md. "

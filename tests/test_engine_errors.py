@@ -20,6 +20,7 @@ from claude_agent_sdk import (
 )
 
 from jarvis.engine import MODEL_ERROR_TEXT, ConversationEngine, Reply
+from jarvis.inbox import InboxStore
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -65,7 +66,11 @@ class ScriptedQuery:
 
 def run(tmp_path: Path, fake: ScriptedQuery, session_id: str | None = None) -> Reply:
     engine = ConversationEngine(
-        TaskStore(tmp_path / "vault"), tmp_path / "private", usage(tmp_path), query_fn=fake
+        TaskStore(tmp_path / "vault"),
+        InboxStore(tmp_path / "vault"),
+        tmp_path / "private",
+        usage(tmp_path),
+        query_fn=fake,
     )
     return asyncio.run(engine.chat("Cześć", session_id=session_id))
 
@@ -195,6 +200,7 @@ def test_missing_result_is_recorded_and_raised(tmp_path: Path) -> None:
 def test_each_call_is_recorded(tmp_path: Path) -> None:
     engine = ConversationEngine(
         TaskStore(tmp_path / "vault"),
+        InboxStore(tmp_path / "vault"),
         tmp_path / "private",
         usage(tmp_path),
         query_fn=ScriptedQuery([result()]),
