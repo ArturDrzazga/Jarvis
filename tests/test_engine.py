@@ -10,6 +10,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage
 
 from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
 from jarvis.inbox import InboxStore
+from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
@@ -44,6 +45,7 @@ def make_engine(tmp_path: Path, fake: FakeQuery, model: str | None = None) -> Co
         TaskStore(tmp_path / "vault"),
         InboxStore(tmp_path / "vault"),
         ProfileReader(tmp_path / "vault"),
+        Memory(tmp_path / "vault"),
         tmp_path / "private",
         UsageLog(tmp_path / "logs"),
         query_fn=fake,
@@ -89,6 +91,14 @@ def test_default_prompt_describes_proposals() -> None:
     assert "propose_run" in DEFAULT_SYSTEM_PROMPT
 
 
+def test_default_prompt_limits_remembering() -> None:
+    assert "trwałą informację o sobie lub ustalenie, zapisz to narzędziem remember" in (
+        DEFAULT_SYSTEM_PROMPT
+    )
+    assert "Niczego innego nie zapisuj z własnej inicjatywy" in DEFAULT_SYSTEM_PROMPT
+    assert "narzędziem recall" in DEFAULT_SYSTEM_PROMPT
+
+
 def test_tool_list_is_exact(tmp_path: Path) -> None:
     options = make_engine(tmp_path, FakeQuery()).options()
     assert options.tools == ["WebSearch", "WebFetch"]
@@ -104,6 +114,8 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
             "mcp__jarvis__list_tasks",
             "mcp__jarvis__show_task",
             "mcp__jarvis__read_profile",
+            "mcp__jarvis__remember",
+            "mcp__jarvis__recall",
         ]
     )
     assert options.permission_mode == "dontAsk"

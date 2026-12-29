@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from jarvis.inbox import InboxStore, parse_run_target, parse_task_draft
+from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.tools import TOOL_NAMES, build_tools
@@ -27,7 +28,9 @@ def inbox(tmp_path: Path) -> InboxStore:
 
 def call(store: TaskStore, name: str, args: dict[str, Any]) -> dict[str, Any]:
     vault = store.active_dir.parents[1]
-    tools = {t.name: t for t in build_tools(store, InboxStore(vault), ProfileReader(vault))}
+    memory = Memory(vault, clock=lambda: NOW)
+    built = build_tools(store, InboxStore(vault), ProfileReader(vault), memory)
+    tools = {t.name: t for t in built}
     return asyncio.run(tools[name].handler(args))
 
 
@@ -37,7 +40,9 @@ def text(result: dict[str, Any]) -> str:
 
 def test_tool_names() -> None:
     unused = Path("unused")
-    tools = build_tools(TaskStore(unused), InboxStore(unused), ProfileReader(unused))
+    tools = build_tools(
+        TaskStore(unused), InboxStore(unused), ProfileReader(unused), Memory(unused)
+    )
     assert tuple(t.name for t in tools) == TOOL_NAMES
     assert TOOL_NAMES == (
         "propose_task",
@@ -46,6 +51,8 @@ def test_tool_names() -> None:
         "list_tasks",
         "show_task",
         "read_profile",
+        "remember",
+        "recall",
     )
 
 
@@ -232,8 +239,39 @@ def test_no_tool_writes_to_profile(store: TaskStore, tmp_path: Path) -> None:
     note.write_text("Mów krótko.", encoding="utf-8")
     before = note.stat().st_mtime_ns
     args = {"title": "../../10 Profil/X", "goal": "g", "criteria": "c", "task_id": "T-0001"}
+    args |= {"text": "../../10 Profil/X", "query": "krótko"}
     for name in ("create_task", *TOOL_NAMES):
         assert "is_error" not in call(store, name, args)
     assert list(folder.rglob("*")) == [note]
     assert note.read_text(encoding="utf-8") == "Mów krótko."
     assert note.stat().st_mtime_ns == before
+
+
+def test_remember_and_recall(store: TaskStore, tmp_path: Path) -> None:
+    result = call(store, "remember", {"text": "Lubię góry."})
+    assert "is_error" not in result
+    assert text(result) == "Zapisano w pamięci: 2026-12-16: Lubię góry."
+    result = call(store, "recall", {"query": "góry"})
+    assert "is_error" not in result
+    assert text(result).startswith("### 50 Agenci/Jarvis/pamiec.md\n\n")
+    assert "- 2026-12-16: Lubię góry." in text(result)
+
+
+@pytest.mark.parametrize("args", [{}, {"text": " \n"}, {"text": "x" * 1001}])
+def test_remember_invalid_text(store: TaskStore, tmp_path: Path, args: dict[str, Any]) -> None:
+    assert call(store, "remember", args)["is_error"] is True
+    assert not (tmp_path / "50 Agenci").exists()
+
+
+def test_remember_reports_failed_write(store: TaskStore, tmp_path: Path) -> None:
+    (tmp_path / "50 Agenci").write_text("plik zamiast folderu", encoding="utf-8")
+    result = call(store, "remember", {"text": "Lubię góry."})
+    assert result["is_error"] is True
+    assert "Nie udało się zapisać" in text(result)
+
+
+def test_recall_without_words_or_matches(store: TaskStore) -> None:
+    assert call(store, "recall", {"query": "?!"})["is_error"] is True
+    result = call(store, "recall", {"query": "góry"})
+    assert "is_error" not in result
+    assert "Nic nie znaleziono" in text(result)

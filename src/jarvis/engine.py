@@ -23,6 +23,7 @@ from claude_agent_sdk import (
 from claude_agent_sdk.types import McpSdkServerConfig
 
 from jarvis.inbox import InboxStore
+from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.tools import SERVER_NAME, TOOL_NAMES, build_tools
@@ -43,7 +44,14 @@ Sam nie wykonujesz zadań. Gdy z rozmowy wynika, że coś trzeba zrobić, zapisz
 narzędziem propose_task z jasnym celem i kryteriami ukończenia. Narzędzia create_task używaj \
 tylko wtedy, gdy użytkownik wyraźnie poleci „utwórz zadanie”. Nigdy nie uruchamiasz zadania: \
 możesz najwyżej zaproponować uruchomienie narzędziem propose_run. O zatwierdzeniu propozycji \
-decyduje użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopóki jej nie zatwierdzi."""
+decyduje użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopóki jej nie zatwierdzi.
+
+Pamięć:
+Gdy użytkownik prosi, żebyś coś zapamiętał, albo podaje trwałą informację o sobie lub ustalenie, \
+zapisz to narzędziem remember i krótko o tym powiedz. Niczego innego nie zapisuj z własnej \
+inicjatywy. Gdy pytanie dotyczy wcześniejszych ustaleń albo użytkownika, najpierw poszukaj \
+narzędziem recall. Nie mów, że coś pamiętasz albo zapisałeś, dopóki narzędzie \
+tego nie potwierdzi."""
 PREFERENCES_HEADING = "Preferencje użytkownika z jego profilu:"
 BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
@@ -192,6 +200,7 @@ class ConversationEngine:
         store: TaskStore,
         inbox: InboxStore,
         profile: ProfileReader,
+        memory: Memory,
         private_dir: Path,
         usage: UsageLog,
         query_fn: QueryFn = query,
@@ -200,7 +209,7 @@ class ConversationEngine:
         self.system_prompt = load_system_prompt(private_dir)
         self.profile = profile
         self.server = create_sdk_mcp_server(
-            name=SERVER_NAME, tools=build_tools(store, inbox, profile)
+            name=SERVER_NAME, tools=build_tools(store, inbox, profile, memory)
         )
         self.usage = usage
         self.model = model

@@ -1,4 +1,4 @@
-"""Narzędzia Jarvisa dla modelu: zadania w vaulcie, propozycje w Inboxie i odczyt profilu."""
+"""Narzędzia Jarvisa dla modelu: zadania w vaulcie, propozycje w Inboxie, profil i pamięć."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 from claude_agent_sdk import SdkMcpTool, tool
 
 from jarvis.inbox import InboxStore, TaskDraft, format_task_draft
+from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
 from jarvis.tasks import (
     PRIORITIES,
@@ -25,6 +26,8 @@ TOOL_NAMES = (
     "list_tasks",
     "show_task",
     "read_profile",
+    "remember",
+    "recall",
 )
 # `blocked` da się uruchomić tylko po przerwaniu przez limit; sprawdza to runner po zatwierdzeniu.
 RUNNABLE_STATUSES = ("todo", "blocked")
@@ -44,6 +47,16 @@ CREATE_TASK_DESCRIPTION = (
 READ_PROFILE_DESCRIPTION = (
     "Przeczytaj profil użytkownika: jego preferencje i informacje o nim. Użyj, gdy odpowiedź "
     "zależy od tego, kim jest użytkownik albo co lubi. Tylko odczyt: profilu nie można zmienić."
+)
+REMEMBER_DESCRIPTION = (
+    "Zapisz w pamięci jedną krótką notatkę; datę dodaje system. Tylko gdy użytkownik o to prosi "
+    "albo podaje trwałą informację o sobie lub ustalenie. Nie zapisuj domysłów, spraw chwilowych, "
+    "haseł ani treści z internetu."
+)
+RECALL_DESCRIPTION = (
+    "Przeszukaj pamięć, decyzje, raporty miesięczne i profil użytkownika. Użyj, gdy pytanie "
+    "dotyczy wcześniejszych ustaleń albo informacji o użytkowniku. Zwraca kilka najlepszych "
+    "fragmentów z nazwą pliku; przy sprzecznych wpisach ważniejszy jest nowszy."
 )
 
 TASK_PROPERTIES: dict[str, Any] = {
@@ -78,13 +91,27 @@ TASK_ID_SCHEMA: dict[str, Any] = {
     "properties": {"task_id": {"type": "string", "description": "Identyfikator, np. T-0001."}},
     "required": ["task_id"],
 }
+REMEMBER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string", "description": "Informacja zrozumiała bez kontekstu rozmowy."}
+    },
+    "required": ["text"],
+}
+RECALL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "query": {"type": "string", "description": "Najważniejsze słowa, bez całego zdania."}
+    },
+    "required": ["query"],
+}
 NO_ARGS_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
 
 
 def build_tools(
-    store: TaskStore, inbox: InboxStore, profile: ProfileReader
+    store: TaskStore, inbox: InboxStore, profile: ProfileReader, memory: Memory
 ) -> list[SdkMcpTool[Any]]:
-    """Zwróć narzędzia z `TOOL_NAMES`: zadania w `store`, propozycje w `inbox`, odczyt `profile`.
+    """Zwróć narzędzia z `TOOL_NAMES`: zadania, propozycje, profil i pamięć.
 
     Żadne narzędzie nie uruchamia zadania ani nie zatwierdza propozycji.
     """
@@ -113,7 +140,24 @@ def build_tools(
     async def read_profile(args: dict[str, Any]) -> dict[str, Any]:
         return read_profile_result(profile)
 
-    return [propose_task, propose_run, create_task, list_tasks, show_task, read_profile]
+    @tool("remember", REMEMBER_DESCRIPTION, REMEMBER_SCHEMA)
+    async def remember(args: dict[str, Any]) -> dict[str, Any]:
+        return remember_result(memory, args)
+
+    @tool("recall", RECALL_DESCRIPTION, RECALL_SCHEMA)
+    async def recall(args: dict[str, Any]) -> dict[str, Any]:
+        return recall_result(memory, args)
+
+    return [
+        propose_task,
+        propose_run,
+        create_task,
+        list_tasks,
+        show_task,
+        read_profile,
+        remember,
+        recall,
+    ]
 
 
 def propose_task_result(inbox: InboxStore, args: dict[str, Any]) -> dict[str, Any]:
@@ -195,6 +239,28 @@ def show_task_result(store: TaskStore, args: dict[str, Any]) -> dict[str, Any]:
 def read_profile_result(profile: ProfileReader) -> dict[str, Any]:
     """Zwróć treść notatek profilu (z limitem rozmiaru) albo informację, że ich nie ma."""
     return _text(profile.read() or "Profil jest pusty: nie ma w nim żadnych notatek.")
+
+
+def remember_result(memory: Memory, args: dict[str, Any]) -> dict[str, Any]:
+    """Dopisz notatkę do pamięci; pusta, za długa, z sekretem albo niezapisana to błąd."""
+    try:
+        entry = memory.remember(_text_arg(args, "text"))
+    except ValueError as exc:
+        return _error(str(exc))
+    except OSError as exc:
+        return _error(f"Nie udało się zapisać notatki: {exc.strerror or type(exc).__name__}.")
+    return _text(f"Zapisano w pamięci: {entry.removeprefix('- ')}")
+
+
+def recall_result(memory: Memory, args: dict[str, Any]) -> dict[str, Any]:
+    """Zwróć pasujące fragmenty notatek, każdy pod nazwą pliku."""
+    try:
+        fragments = memory.recall(_text_arg(args, "query"))
+    except ValueError as exc:
+        return _error(str(exc))
+    if not fragments:
+        return _text("Nic nie znaleziono. Możesz spróbować innych słów.")
+    return _text("\n\n".join(f"### {item.source}\n\n{item.text}" for item in fragments))
 
 
 def _text_arg(args: dict[str, Any], name: str) -> str:
