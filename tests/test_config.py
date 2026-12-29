@@ -38,6 +38,8 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.wake_threshold == 0.5
     assert settings.session_idle_min == 30
     assert settings.awake_timeout_s == 60
+    assert settings.telegram_bot_token is None
+    assert settings.telegram_allowed_user_id is None
 
 
 def test_overrides(tmp_path: Path) -> None:
@@ -58,6 +60,8 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_WAKE_THRESHOLD="0.7",
         JARVIS_SESSION_IDLE_MIN="45",
         JARVIS_AWAKE_TIMEOUT_S="90",
+        TELEGRAM_BOT_TOKEN="123456:tajny",
+        TELEGRAM_ALLOWED_USER_ID="42",
     )
     assert settings.private_dir == tmp_path / "priv"
     assert settings.log_dir == tmp_path / "logs"
@@ -74,6 +78,8 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.wake_threshold == 0.7
     assert settings.session_idle_min == 45
     assert settings.awake_timeout_s == 90
+    assert settings.telegram_bot_token == "123456:tajny"
+    assert settings.telegram_allowed_user_id == 42
 
 
 def test_relative_paths_resolve_from_repo(tmp_path: Path) -> None:
@@ -233,3 +239,16 @@ def test_load_session_idle_min_does_not_need_vault() -> None:
 def test_rejects_unknown_stt_device(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="JARVIS_STT_DEVICE"):
         _load(tmp_path, JARVIS_STT_DEVICE="gpu")
+
+
+@pytest.mark.parametrize("raw", ["ktos", "-7123", "0", "71.5", "7_123"])
+def test_invalid_telegram_user_id_is_not_revealed(tmp_path: Path, raw: str) -> None:
+    with pytest.raises(ConfigError, match="TELEGRAM_ALLOWED_USER_ID") as error:
+        _load(tmp_path, TELEGRAM_ALLOWED_USER_ID=raw)
+    if raw != "0":
+        assert raw not in str(error.value)
+
+
+def test_telegram_token_is_not_in_settings_repr(tmp_path: Path) -> None:
+    settings = _load(tmp_path, TELEGRAM_BOT_TOKEN="123456:tajny")
+    assert "tajny" not in repr(settings)

@@ -1,4 +1,4 @@
-"""Logowanie Jarvisa do pliku `jarvis.log` z rotacją."""
+"""Logowanie Jarvisa do pliku z rotacją (usługa: `jarvis.log`, bot: `telegram.log`)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 LOGGER_NAME = "jarvis"
 LOG_FILE_NAME = "jarvis.log"
+TELEGRAM_LOG_FILE_NAME = "telegram.log"
 MAX_BYTES = 1_000_000
 BACKUP_COUNT = 5
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -18,14 +19,18 @@ def setup_logging(
     level: str = "INFO",
     max_bytes: int = MAX_BYTES,
     backup_count: int = BACKUP_COUNT,
+    file_name: str = LOG_FILE_NAME,
 ) -> Path:
-    """Skieruj logger `jarvis` do `log_dir/jarvis.log` z rotacją i zwróć ścieżkę pliku.
+    """Skieruj logger `jarvis` do `log_dir/file_name` z rotacją i zwróć ścieżkę pliku.
+
+    Każdy proces potrzebuje własnego pliku: na Windows rotacja nie zmieni nazwy pliku
+    otwartego przez inny proces.
 
     Tworzy katalog, jeśli go brak. Ponowne wywołanie zastępuje poprzedni
     handler plikowy (bez dublowania wpisów).
     """
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / LOG_FILE_NAME
+    log_file = log_dir / file_name
     logger = logging.getLogger(LOGGER_NAME)
     close_logging()
     handler = RotatingFileHandler(

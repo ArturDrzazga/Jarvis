@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -56,6 +56,8 @@ class Settings:
     wake_threshold: float
     awake_timeout_s: int
     session_idle_min: int
+    telegram_bot_token: str | None = field(repr=False)
+    telegram_allowed_user_id: int | None
 
 
 def load_settings(
@@ -91,6 +93,8 @@ def load_settings(
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
         awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
+        telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
+        telegram_allowed_user_id=_telegram_user_id(values.get("TELEGRAM_ALLOWED_USER_ID")),
     )
 
 
@@ -205,6 +209,15 @@ def _session_idle_min(raw: str | None) -> int:
     if idle_min <= 0:
         raise ConfigError(f"JARVIS_SESSION_IDLE_MIN={idle_min} musi być większe od zera.")
     return idle_min
+
+
+def _telegram_user_id(raw: str | None) -> int | None:
+    """Sparsuj ID właściciela bota; komunikat nie zawiera wartości, bo to dane osobowe."""
+    if not raw:
+        return None
+    if not (raw.isascii() and raw.isdigit()) or int(raw) == 0:
+        raise ConfigError("TELEGRAM_ALLOWED_USER_ID musi być dodatnią liczbą całkowitą.")
+    return int(raw)
 
 
 def _log_level(raw: str) -> str:

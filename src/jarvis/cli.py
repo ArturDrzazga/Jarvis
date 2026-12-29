@@ -17,6 +17,7 @@ from jarvis.config import (
     load_settings,
 )
 from jarvis.guard import ensure_subscription_only
+from jarvis.log import TELEGRAM_LOG_FILE_NAME, setup_logging
 from jarvis.session import SessionIdle
 
 if TYPE_CHECKING:
@@ -24,6 +25,9 @@ if TYPE_CHECKING:
     from jarvis.voice.ptt import VoiceLoop
 
 MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
+MISSING_TELEGRAM_TEXT = (
+    "Brak TELEGRAM_BOT_TOKEN lub TELEGRAM_ALLOWED_USER_ID w pliku .env (wzór w .env.example)."
+)
 EXIT_WORDS = frozenset({"koniec", "exit", "quit"})
 TASK_SECTIONS = (
     ("goal", "Cel"),
@@ -236,6 +240,36 @@ def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
         sleep_signal=lambda: tts.play_sounddevice(handsfree.signal_tone(handsfree.SLEEP_SIGNAL_HZ)),
         awake_timeout_s=settings.awake_timeout_s,
     )
+
+
+@app.command()
+def telegram() -> None:
+    """Uruchom bota Telegram (osobny proces, działa do Ctrl+C)."""
+    from jarvis.telegram import TelegramBotError, run_bot  # import tu: ciężka biblioteka
+
+    client = make_client()
+    try:
+        settings = load_settings()
+        if not settings.telegram_bot_token or settings.telegram_allowed_user_id is None:
+            raise SystemExit(MISSING_TELEGRAM_TEXT)
+        setup_logging(settings.log_dir, settings.log_level, file_name=TELEGRAM_LOG_FILE_NAME)
+        _warn_if_service_down(client)
+        typer.echo("Bot Telegram działa. Ctrl+C kończy.")
+        run_bot(settings.telegram_bot_token, settings.telegram_allowed_user_id)
+    except TelegramBotError as exc:
+        _fail(exc)
+    except KeyboardInterrupt:
+        typer.echo("")
+    finally:
+        client.close()
+
+
+def _warn_if_service_down(client: JarvisClient) -> None:
+    """Bot działa też bez usługi, bo można ją uruchomić później; wtedy tylko ostrzeż."""
+    try:
+        client.health()
+    except ClientError as exc:
+        typer.echo(f"Ostrzeżenie: {exc}", err=True)
 
 
 @app.command()

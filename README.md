@@ -9,7 +9,7 @@ logowania i własnej subskrypcji.
 ## Jak to działa
 
 ```
-klienci (CLI, głos)
+klienci (CLI, głos, Telegram)
         │  HTTP, tylko 127.0.0.1, token w nagłówku
         ▼
 usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
@@ -79,7 +79,7 @@ cp .env.example .env
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
 | `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
-| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `usage.jsonl` | `./logs` |
+| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl` | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
@@ -93,6 +93,8 @@ cp .env.example .env
 | `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
 | `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli) i `voice` zaczynają nową rozmowę | `30` |
+| `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
+| `TELEGRAM_ALLOWED_USER_ID` | Twoje numeryczne ID w Telegramie; bot odpowiada tylko tej osobie | — |
 
 Ścieżki względne są liczone od katalogu repo. Zmienne środowiska mają pierwszeństwo przed
 `.env`. Token możesz wygenerować tak:
@@ -207,6 +209,20 @@ Dobór modelu i czasy działania: [`docs/voice-benchmark.md`](docs/voice-benchma
 Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
 [`docs/voice-manual-test.md`](docs/voice-manual-test.md).
 
+## Telegram
+
+Bot to osobny proces. Łączy się z Telegramem tylko wychodząco (long polling), bez otwierania
+portów. Wymaga `TELEGRAM_BOT_TOKEN` i `TELEGRAM_ALLOWED_USER_ID` w `.env`.
+
+```bash
+uv run jarvis telegram                                        # działa do Ctrl+C
+```
+
+Na razie bot zna komendy `/start`, `/pomoc` i `/nowa` (nowa rozmowa); nie prowadzi jeszcze
+rozmowy. Odpowiada wyłącznie właścicielowi w czacie prywatnym. Innych ignoruje, a w
+`telegram.log` zostaje ich ID bez treści wiadomości. Uruchamiaj tylko jednego bota naraz: drugi
+proces z tym samym tokenem powoduje błędy `TelegramConflictError` w logu.
+
 ## Bezpieczeństwo
 
 - Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
@@ -236,4 +252,5 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/voice-benchmark.md`](docs/voice-benchmark.md): pomiary głosu i rekomendowany model
 - [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
 - [`docs/live-test-2-5.md`](docs/live-test-2-5.md): test na żywo rozmowy, wymowy i `jarvis run`
+- [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia
