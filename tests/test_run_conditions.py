@@ -17,6 +17,7 @@ from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import load_settings
 from jarvis.friday import FridayRunner, RunRefusedError, load_friday_prompt
+from jarvis.inbox import InboxStore
 from jarvis.review import Reviewer, Verdict
 from jarvis.tasks import Task, TaskStore
 from jarvis.usage import UsageLog
@@ -49,6 +50,11 @@ def repo(tmp_path: Path) -> Path:
 @pytest.fixture
 def store(tmp_path: Path) -> TaskStore:
     return TaskStore(tmp_path / "vault", clock=lambda: NOW)
+
+
+@pytest.fixture
+def inbox(tmp_path: Path) -> InboxStore:
+    return InboxStore(tmp_path / "vault")
 
 
 @pytest.fixture
@@ -244,14 +250,14 @@ def post_run(app: Any, *task_ids: str) -> list[httpx.Response]:
     return asyncio.run(send())
 
 
-def test_second_run_is_409_until_first_ends(make_runner, store, usage, task_id) -> None:
+def test_second_run_is_409_until_first_ends(make_runner, store, inbox, usage, task_id) -> None:
     second = store.create("Drugie").id
 
     async def slow_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
         await asyncio.sleep(0.2)
         yield result()
 
-    app = create_app(object(), make_runner(slow_query), store, usage, TOKEN)
+    app = create_app(object(), make_runner(slow_query), store, inbox, usage, TOKEN)
     responses = post_run(app, task_id, second)
 
     assert sorted(response.status_code for response in responses) == [200, 409]
@@ -263,8 +269,8 @@ def test_second_run_is_409_until_first_ends(make_runner, store, usage, task_id) 
     assert post_run(app, waiting)[0].status_code == 200
 
 
-def test_refused_run_releases_the_runner(make_runner, store, usage, repo, task_id) -> None:
-    app = create_app(object(), make_runner(EditingQuery()), store, usage, TOKEN)
+def test_refused_run_releases_the_runner(make_runner, store, inbox, usage, repo, task_id) -> None:
+    app = create_app(object(), make_runner(EditingQuery()), store, inbox, usage, TOKEN)
     (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
     [refused] = post_run(app, task_id)
     assert refused.status_code == 409
@@ -292,3 +298,75 @@ def test_build_app_passes_branch_to_runner(monkeypatch, tmp_path, repo) -> None:
     )
     runner, store = built[1:3]
     assert_refused(runner, store, store.create("Zadanie").id, "Friday pracuje na praca")
+
+
+# --- API: zatwierdzenie propozycji `run` ---
+
+
+def post_paths(app: Any, *paths: str) -> list[httpx.Response]:
+    """Równoczesne żądania POST, wysłane w podanej kolejności."""
+
+    async def send() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return list(await asyncio.gather(*(client.post(p, headers=AUTH) for p in paths)))
+
+    return asyncio.run(send())
+
+
+def test_approved_run_respects_start_conditions(
+    make_runner, store, inbox, usage, repo, task_id
+) -> None:
+    query = EditingQuery()
+    app = create_app(object(), make_runner(query), store, inbox, usage, TOKEN)
+    inbox.create("run", task_id)
+    (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
+    [refused] = post_paths(app, "/inbox/P-0001/approve")
+    assert refused.status_code == 409
+    assert "niezacommitowane zmiany" in refused.json()["detail"]
+    assert (inbox.get("P-0001").status, store.get(task_id).status) == ("pending", "todo")
+    assert query.calls == 0
+
+    (repo / "nowy.txt").unlink()
+    [accepted] = post_paths(app, "/inbox/P-0001/approve")
+    assert accepted.json()["run"]["status"] == "done"
+    assert inbox.get("P-0001").status == "approved"
+
+
+def test_run_proposal_is_approved_when_work_starts(
+    make_runner, store, inbox, usage, task_id
+) -> None:
+    second = store.create("Drugie").id
+    seen: list[str] = []
+
+    async def slow_query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        seen.append(inbox.get("P-0001").status)
+        await asyncio.sleep(0.2)
+        yield result()
+
+    app = create_app(object(), make_runner(slow_query), store, inbox, usage, TOKEN)
+    inbox.create("run", task_id)
+    inbox.create("run", second)
+    first, repeated, rejected, busy = post_paths(
+        app,
+        "/inbox/P-0001/approve",
+        "/inbox/P-0001/approve",
+        "/inbox/P-0001/reject",
+        "/inbox/P-0002/approve",
+    )
+
+    assert seen == ["approved"]
+    assert first.json()["run"]["status"] == "done"
+    assert (repeated.status_code, rejected.status_code) == (409, 409)
+    assert "ma już decyzję" in repeated.json()["detail"]
+    assert busy.status_code == 409
+    assert "Friday pracuje już nad" in busy.json()["detail"]
+    assert (inbox.get("P-0002").status, store.get(second).status) == ("pending", "todo")
+
+
+def test_simultaneous_approvals_create_one_task(make_runner, store, inbox, usage) -> None:
+    app = create_app(object(), make_runner(EditingQuery()), store, inbox, usage, TOKEN)
+    inbox.create("task", "# Tytuł\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy")
+    responses = post_paths(app, *["/inbox/P-0001/approve"] * 5)
+    assert sorted(response.status_code for response in responses) == [200, 409, 409, 409, 409]
+    assert len(store.list()) == 1

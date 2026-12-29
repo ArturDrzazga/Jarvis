@@ -21,6 +21,7 @@ from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import Settings, load_settings
 from jarvis.engine import Reply
 from jarvis.friday import FridayRunner, RunResult
+from jarvis.inbox import InboxStore
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -82,10 +83,15 @@ def runner(store: TaskStore, usage: UsageLog, tmp_path: Path) -> FridayRunner:
 
 
 @pytest.fixture
+def inbox(tmp_path: Path) -> InboxStore:
+    return InboxStore(tmp_path / "vault", clock=lambda: NOW)
+
+
+@pytest.fixture
 def client(
-    engine: FakeEngine, runner: FridayRunner, store: TaskStore, usage: UsageLog
+    engine: FakeEngine, runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
 ) -> TestClient:
-    return TestClient(create_app(engine, runner, store, usage, TOKEN))
+    return TestClient(create_app(engine, runner, store, inbox, usage, TOKEN))
 
 
 def _create(store: TaskStore, title: str = "Napisać testy") -> str:
@@ -108,6 +114,10 @@ PROTECTED = [
     ("get", "/usage"),
     ("post", "/tasks/T-0001/run"),
     ("post", "/tasks/T-0001/unblock"),
+    ("get", "/inbox"),
+    ("get", "/inbox/P-0001"),
+    ("post", "/inbox/P-0001/approve"),
+    ("post", "/inbox/P-0001/reject"),
 ]
 
 
@@ -132,10 +142,10 @@ def test_missing_token_does_not_call_engine(client: TestClient, engine: FakeEngi
 
 
 def test_empty_token_rejected_at_build(
-    runner: FridayRunner, store: TaskStore, usage: UsageLog
+    runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
 ) -> None:
     with pytest.raises(ValueError):
-        create_app(FakeEngine(), runner, store, usage, "")
+        create_app(FakeEngine(), runner, store, inbox, usage, "")
 
 
 # --- /chat ---
@@ -153,9 +163,11 @@ def test_chat_continues_session(client: TestClient, engine: FakeEngine) -> None:
     assert engine.calls == [("Dalej", "sesja-1")]
 
 
-def test_chat_passes_error_outcome(runner: FridayRunner, store: TaskStore, usage: UsageLog) -> None:
+def test_chat_passes_error_outcome(
+    runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
+) -> None:
     reply = Reply(session_id=None, text="Wyczerpałem limit.", outcome="rate_limit")
-    client = TestClient(create_app(FakeEngine(reply), runner, store, usage, TOKEN))
+    client = TestClient(create_app(FakeEngine(reply), runner, store, inbox, usage, TOKEN))
     body = client.post("/chat", json={"message": "x"}, headers=AUTH).json()
     assert body == {"session_id": None, "text": "Wyczerpałem limit.", "outcome": "rate_limit"}
 
@@ -271,6 +283,186 @@ def test_run_task_broken_note_is_500(client: TestClient, store: TaskStore) -> No
     response = client.post("/tasks/T-0001/run", headers=AUTH)
     assert response.status_code == 500
     assert "Uszkodzona notatka" in response.json()["detail"]
+
+
+# --- /inbox ---
+
+TASK_PROPOSAL = """# Eksport do PDF
+
+## Cel
+
+Raport jako PDF.
+
+## Kryteria ukończenia
+
+- testy przechodzą
+
+## Notatki
+
+Bez nowych zależności."""
+
+
+def test_inbox_list_and_filter(client: TestClient, inbox: InboxStore) -> None:
+    assert client.get("/inbox", headers=AUTH).json() == []
+    inbox.create("other", "Pierwsza")
+    inbox.create("other", "Druga")
+    inbox.reject("P-0001")
+    everything = client.get("/inbox", headers=AUTH).json()
+    pending = client.get("/inbox", params={"status": "pending"}, headers=AUTH).json()
+    assert [item["id"] for item in everything] == ["P-0001", "P-0002"]
+    assert pending == [
+        {
+            "id": "P-0002",
+            "type": "other",
+            "status": "pending",
+            "created": "2026-12-22T10:30:00",
+            "decided": None,
+            "content": "Druga",
+        }
+    ]
+
+
+def test_inbox_unknown_status_is_400(client: TestClient) -> None:
+    response = client.get("/inbox", params={"status": "nowe"}, headers=AUTH)
+    assert response.status_code == 400
+    assert "pending, approved, rejected" in response.json()["detail"]
+
+
+def test_inbox_detail_includes_archive(client: TestClient, inbox: InboxStore) -> None:
+    inbox.create("other", "Treść")
+    inbox.approve("P-0001")
+    body = client.get("/inbox/P-0001", headers=AUTH).json()
+    assert (body["status"], body["content"]) == ("approved", "Treść")
+    assert body["decided"] == "2026-12-22T10:30:00"
+
+
+INBOX_CALLS = [("get", ""), ("post", "/approve"), ("post", "/reject")]
+
+
+@pytest.mark.parametrize(("method", "suffix"), INBOX_CALLS)
+@pytest.mark.parametrize("proposal_id", ["P-0099", "nieznane"])
+def test_unknown_proposal_is_404(
+    client: TestClient, method: str, suffix: str, proposal_id: str
+) -> None:
+    response = client.request(method, f"/inbox/{proposal_id}{suffix}", headers=AUTH)
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"Nie ma propozycji {proposal_id}."
+
+
+@pytest.mark.parametrize(("method", "suffix"), INBOX_CALLS)
+def test_broken_proposal_is_500(
+    client: TestClient, inbox: InboxStore, method: str, suffix: str
+) -> None:
+    inbox.inbox_dir.mkdir(parents=True)
+    (inbox.inbox_dir / "P-0001.md").write_text("bez frontmattera", encoding="utf-8")
+    response = client.request(method, f"/inbox/P-0001{suffix}", headers=AUTH)
+    assert response.status_code == 500
+    assert "Uszkodzona notatka propozycji" in response.json()["detail"]
+
+
+def test_approve_task_creates_todo_task(
+    client: TestClient, inbox: InboxStore, store: TaskStore
+) -> None:
+    inbox.create("task", TASK_PROPOSAL)
+    response = client.post("/inbox/P-0001/approve", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["proposal"]["status"], body["run"]) == ("approved", None)
+    assert (body["task"]["id"], body["task"]["status"]) == ("T-0001", "todo")
+    task = store.get("T-0001")
+    assert (task.title, task.goal) == ("Eksport do PDF", "Raport jako PDF.")
+    assert (task.criteria, task.notes) == ("- testy przechodzą", "Bez nowych zależności.")
+    assert inbox.get("P-0001").status == "approved"
+
+
+def test_approve_other_only_records_decision(
+    client: TestClient, inbox: InboxStore, store: TaskStore
+) -> None:
+    inbox.create("other", "Zmienić godzinę raportu")
+    body = client.post("/inbox/P-0001/approve", headers=AUTH).json()
+    assert body["proposal"]["status"] == "approved"
+    assert (body["task"], body["run"]) == (None, None)
+    assert store.list() == []
+
+
+def test_reject_has_no_side_effects(
+    client: TestClient, inbox: InboxStore, store: TaskStore
+) -> None:
+    inbox.create("task", TASK_PROPOSAL)
+    response = client.post("/inbox/P-0001/reject", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+    assert store.list() == []
+
+
+@pytest.mark.parametrize("first", ["approve", "reject"])
+@pytest.mark.parametrize("second", ["approve", "reject"])
+def test_second_decision_is_409_without_effect(
+    client: TestClient, inbox: InboxStore, store: TaskStore, first: str, second: str
+) -> None:
+    inbox.create("task", TASK_PROPOSAL)
+    assert client.post(f"/inbox/P-0001/{first}", headers=AUTH).status_code == 200
+    before = store.list()
+    response = client.post(f"/inbox/P-0001/{second}", headers=AUTH)
+    assert response.status_code == 409
+    assert "ma już decyzję" in response.json()["detail"]
+    assert store.list() == before
+
+
+@pytest.mark.parametrize(
+    ("proposal_type", "content", "message"),
+    [
+        ("task", "Bez nagłówka", "# Tytuł"),
+        ("task", "# Tytuł\n\n## Cel\n\nCoś", "Kryteria ukończenia"),
+        ("run", "Uruchom coś", "T-0001"),
+    ],
+)
+def test_approve_unusable_content_stays_pending(
+    client: TestClient,
+    inbox: InboxStore,
+    store: TaskStore,
+    proposal_type: str,
+    content: str,
+    message: str,
+) -> None:
+    inbox.create(proposal_type, content)
+    response = client.post("/inbox/P-0001/approve", headers=AUTH)
+    assert response.status_code == 409
+    assert message in response.json()["detail"]
+    assert inbox.get("P-0001").status == "pending"
+    assert store.list() == []
+
+
+def test_approve_run_starts_task(client: TestClient, inbox: InboxStore, store: TaskStore) -> None:
+    task_id = _create(store)
+    inbox.create("run", f"{task_id} — napisać testy")
+    response = client.post("/inbox/P-0001/approve", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["proposal"]["status"] == "approved"
+    assert body["task"] is None
+    assert (body["run"]["task_id"], body["run"]["status"]) == (task_id, "review")
+    assert store.get(task_id).status == "review"
+
+
+def test_approve_run_of_missing_task_stays_pending(client: TestClient, inbox: InboxStore) -> None:
+    inbox.create("run", "T-0042")
+    response = client.post("/inbox/P-0001/approve", headers=AUTH)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Nie ma zadania T-0042."
+    assert inbox.get("P-0001").status == "pending"
+
+
+def test_approve_run_of_task_not_todo_stays_pending(
+    client: TestClient, inbox: InboxStore, store: TaskStore
+) -> None:
+    task_id = _create(store)
+    store.claim(task_id)
+    inbox.create("run", task_id)
+    response = client.post("/inbox/P-0001/approve", headers=AUTH)
+    assert response.status_code == 409
+    assert "in_progress" in response.json()["detail"]
+    assert inbox.get("P-0001").status == "pending"
 
 
 # --- /tasks/{id}/unblock ---
@@ -416,7 +608,7 @@ def test_shutdown_timeout_cancels_running_task(tmp_path: Path) -> None:
     events: list[str] = []
 
     class EndlessRunner:
-        async def run(self, task_id: str) -> RunResult:
+        async def run(self, task_id: str, on_start: object = None) -> RunResult:
             events.append("start")
             try:
                 await asyncio.Event().wait()
@@ -426,7 +618,12 @@ def test_shutdown_timeout_cancels_running_task(tmp_path: Path) -> None:
             raise AssertionError("praca nie powinna się skończyć")
 
     app = create_app(
-        FakeEngine(), EndlessRunner(), TaskStore(tmp_path / "vault"), UsageLog(tmp_path), TOKEN
+        FakeEngine(),
+        EndlessRunner(),
+        TaskStore(tmp_path / "vault"),
+        InboxStore(tmp_path / "vault"),
+        UsageLog(tmp_path),
+        TOKEN,
     )
     config = uvicorn.Config(
         app, host="127.0.0.1", port=0, log_config=None, timeout_graceful_shutdown=1

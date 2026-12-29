@@ -13,10 +13,13 @@ from jarvis.inbox import (
     PROPOSAL_TYPES,
     InboxStore,
     Proposal,
+    ProposalContentError,
     ProposalDecidedError,
     ProposalFormatError,
     ProposalNotFoundError,
     parse_proposal,
+    parse_run_target,
+    parse_task_draft,
     serialize_proposal,
 )
 
@@ -318,3 +321,45 @@ def test_doc_lists_fields_types_and_statuses() -> None:
 def test_doc_example_matches_format() -> None:
     example = DOC.read_text(encoding="utf-8").split("```markdown\n")[1].split("```")[0]
     assert serialize_proposal(parse_proposal(example)) == example
+
+
+# --- treść propozycji ---
+
+
+def test_task_draft_from_doc_example() -> None:
+    example = DOC.read_text(encoding="utf-8").split("```markdown\n")[1].split("```")[0]
+    draft = parse_task_draft(parse_proposal(example).content)
+    assert draft.title == "Dodać eksport raportu dziennego do PDF"
+    assert draft.goal == "Raport dzienny można zapisać jako PDF."
+    assert (draft.criteria, draft.notes) == ("- testy przechodzą", "")
+
+
+GOOD_DRAFT = "# Tytuł\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        GOOD_DRAFT.removeprefix("# Tytuł"),
+        GOOD_DRAFT.replace("# Tytuł", "# ", 1),
+        GOOD_DRAFT.replace("Cel.", ""),
+        GOOD_DRAFT.replace("- testy", ""),
+        GOOD_DRAFT + "\n\n## Inna\n\nx",
+        GOOD_DRAFT + "\n\n## Log wykonania\n\n- wpis",
+    ],
+)
+def test_bad_task_draft_is_rejected(content: str) -> None:
+    with pytest.raises(ProposalContentError):
+        parse_task_draft(content)
+
+
+@pytest.mark.parametrize("content", ["T-0007", "\nT-0007 — opis i T-0008", "T-0007: opis"])
+def test_run_target_is_first_id(content: str) -> None:
+    assert parse_run_target(content) == "T-0007"
+
+
+@pytest.mark.parametrize("content", ["", "Uruchom T-0007", "T-00071", "T-7"])
+def test_run_target_must_start_content(content: str) -> None:
+    with pytest.raises(ProposalContentError):
+        parse_run_target(content)

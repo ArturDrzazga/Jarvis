@@ -64,7 +64,7 @@ def parse_task(text: str, source: str = "<tekst>") -> Task:
         updated=updated,
         agent=_agent_field(meta, source),
         priority=_choice_field(meta, "priority", PRIORITIES, DEFAULT_PRIORITY, source),
-        **_parse_sections(body, source),
+        **parse_sections(body, source),
         extra={key: value for key, value in meta.items() if key not in KNOWN_FIELDS},
     )
 
@@ -91,7 +91,7 @@ def serialize_task(task: Task) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _parse_sections(body: str, source: str) -> dict[str, str]:
+def parse_sections(body: str, source: str) -> dict[str, str]:
     """Podziel treść na sekcje `## ...`; brakujące sekcje są puste."""
     collected: dict[str, list[str]] = {}
     current: list[str] | None = None

@@ -19,6 +19,7 @@ from jarvis.frontmatter import (
     dump_extra,
     split_frontmatter,
 )
+from jarvis.tasks.parser import TaskFormatError, parse_sections
 
 INBOX_DIR = "00 Inbox"
 ARCHIVE_DIR = "Archiwum"
@@ -27,12 +28,18 @@ PROPOSAL_STATUSES = ("pending", "approved", "rejected")
 KNOWN_FIELDS = ("id", "type", "status", "created", "decided")
 ID_PATTERN = re.compile(r"P-\d{4}")
 TIME_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?")
+TITLE_PREFIX = "# "
+RUN_TARGET = re.compile(r"T-\d{4}(?!\w)")
 
 logger = logging.getLogger(__name__)
 
 
 class ProposalFormatError(ValueError):
     """Notatka propozycji nie jest zgodna z formatem (komunikat po polsku)."""
+
+
+class ProposalContentError(ValueError):
+    """Z treści propozycji nie da się odczytać, co ma zrobić zatwierdzenie."""
 
 
 class ProposalNotFoundError(LookupError):
@@ -58,6 +65,48 @@ class Proposal:
     decided: datetime | None = None
     content: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TaskDraft:
+    """Zadanie opisane w treści propozycji typu `task`."""
+
+    title: str
+    goal: str
+    criteria: str
+    notes: str = ""
+
+
+def parse_task_draft(content: str) -> TaskDraft:
+    """Odczytaj zadanie z propozycji `task`: linia `# Tytuł` i sekcje jak w notatce zadania.
+
+    Rzuca `ProposalContentError`, gdy brakuje tytułu, celu lub kryteriów.
+    """
+    heading, _, body = content.strip().partition("\n")
+    title = heading.removeprefix(TITLE_PREFIX).strip()
+    if not heading.startswith(TITLE_PREFIX) or not title:
+        raise ProposalContentError("Propozycja zadania musi zaczynać się od linii '# Tytuł'.")
+    try:
+        sections = parse_sections(body, "propozycja")
+    except TaskFormatError as error:
+        raise ProposalContentError(str(error)) from None
+    if not sections["goal"].strip() or not sections["criteria"].strip():
+        raise ProposalContentError(
+            "Propozycja zadania musi mieć sekcje '## Cel' i '## Kryteria ukończenia'."
+        )
+    if sections["log"].strip():
+        raise ProposalContentError("Propozycja zadania nie może mieć sekcji '## Log wykonania'.")
+    return TaskDraft(title, sections["goal"], sections["criteria"], sections["notes"])
+
+
+def parse_run_target(content: str) -> str:
+    """Odczytaj ID zadania z propozycji `run`: treść musi się od niego zaczynać."""
+    found = RUN_TARGET.match(content.strip())
+    if found is None:
+        raise ProposalContentError(
+            "Propozycja uruchomienia musi zaczynać się od ID zadania, np. T-0001."
+        )
+    return found.group()
 
 
 def parse_proposal(text: str, source: str = "<tekst>") -> Proposal:

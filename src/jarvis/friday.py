@@ -276,26 +276,31 @@ class FridayRunner:
         self._check_fn = check_fn
         self._current: str | None = None  # id zadania w toku
 
-    async def run(self, task_id: str) -> RunResult:
+    async def run(self, task_id: str, on_start: Callable[[], object] | None = None) -> RunResult:
         """Wykonaj zadanie `todo` albo wznów zadanie wstrzymane przez limit.
 
         Brak zadania lub inny status → wyjątek z `TaskStore`. Inne zadanie w toku, zła gałąź
         lub brudne drzewo → `RunRefusedError`, a zadanie zostaje bez zmian.
+
+        `on_start` jest wołane raz, zaraz po zajęciu zadania; po odmowie nie jest wołane wcale.
+        Do tego momentu metoda nie oddaje sterowania pętli zdarzeń.
         """
         if self._current is not None:
             raise RunRefusedError(BUSY_TEXT.format(task_id=self._current))
         self._current = task_id
         try:
-            return await self._run(task_id)
+            return await self._run(task_id, on_start)
         finally:
             self._current = None
 
-    async def _run(self, task_id: str) -> RunResult:
+    async def _run(self, task_id: str, on_start: Callable[[], object] | None) -> RunResult:
         """Warunki startu, `claim` i cała praca nad zadaniem."""
         paused, session = limit_pause(self.store.get(task_id))
         self._check_fn(self.workdir, self.branch, paused)
         task = self.store.claim(task_id, resume_blocked=paused)
         try:
+            if on_start is not None:
+                on_start()
             if paused:
                 self.store.append_log(task_id, RESUME_ENTRY.format(session=session or NO_SESSION))
             self.store.append_log(task_id, f"Friday: start w {self.workdir}")

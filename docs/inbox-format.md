@@ -18,7 +18,15 @@ created: "2026-12-30T14:05:00"
 decided:
 ---
 
-Dodać eksport raportu dziennego do PDF.
+# Dodać eksport raportu dziennego do PDF
+
+## Cel
+
+Raport dzienny można zapisać jako PDF.
+
+## Kryteria ukończenia
+
+- testy przechodzą
 ```
 
 ## Frontmatter
@@ -62,3 +70,28 @@ z archiwum.
 
 Pod frontmatterem jest dowolny Markdown. Puste linie na początku i końcu są pomijane. Nie można
 utworzyć propozycji bez treści, ale notatka z ręcznie usuniętą treścią nadal się odczyta.
+
+Zatwierdzenie przez usługę wymaga treści, z której wiadomo, co zrobić:
+
+- **`task`** — pierwsza linia to `# Tytuł zadania`, dalej sekcje `## Cel` i `## Kryteria ukończenia`
+  (obie wymagane) oraz opcjonalnie `## Notatki`. Innych nagłówków `## ` nie może być.
+- **`run`** — treść zaczyna się od identyfikatora zadania, np. `T-0001 — dodać eksport do PDF`.
+  Reszta to opis dla użytkownika.
+- **`other`** — dowolna treść.
+
+## Decyzja przez API
+
+| Endpoint | Działanie |
+|---|---|
+| `GET /inbox` | lista propozycji, opcjonalnie `?status=pending` |
+| `GET /inbox/{id}` | jedna propozycja, także z archiwum |
+| `POST /inbox/{id}/approve` | zatwierdza i wykonuje skutek |
+| `POST /inbox/{id}/reject` | odrzuca, bez innych skutków |
+
+Skutek zatwierdzenia: `task` tworzy zadanie `todo`, `run` uruchamia zadanie na tych samych warunkach
+co `jarvis run`, `other` tylko zapisuje decyzję. Odpowiedź ma pola `proposal`, `task` (utworzone
+zadanie albo `null`) i `run` (wynik pracy Fridaya albo `null`).
+
+Jeśli skutku nie da się wykonać (zła treść, brak zadania, inne zadanie w toku, niezacommitowane
+zmiany), odpowiedź to błąd z wyjaśnieniem, a propozycja zostaje `pending`. Propozycja `run` staje się
+`approved` w chwili zajęcia zadania, więc późniejszy błąd pracy nie cofa decyzji.
