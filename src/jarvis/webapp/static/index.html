@@ -10,6 +10,7 @@
     <script src="app.js" defer></script>
     <script src="tasks.js" defer></script>
     <script src="inbox.js" defer></script>
+    <script src="status.js" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -18,6 +19,7 @@
         <button type="button" data-view="chat">Rozmowa</button>
         <button type="button" data-view="tasks">Zadania</button>
         <button type="button" data-view="inbox">Inbox</button>
+        <button type="button" data-view="status">Status</button>
       </nav>
       <button id="new-chat" class="quiet-button" type="button" hidden>Nowa rozmowa</button>
     </header>
@@ -115,7 +117,7 @@
 
     <main id="inbox" class="inbox" hidden>
       <div class="column inbox-top">
-        <div class="inbox-tools">
+        <div class="view-tools">
           <h2 id="inbox-heading" tabindex="-1">Do decyzji</h2>
           <button id="inbox-refresh" class="quiet-button" type="button">Odśwież</button>
         </div>
@@ -132,6 +134,43 @@
             <p id="archive-empty" class="muted" hidden>Nie ma jeszcze żadnych decyzji.</p>
             <ul id="inbox-archive" class="archive"></ul>
           </section>
+        </div>
+      </div>
+    </main>
+
+    <main id="status" class="status-view" hidden>
+      <div class="scroller">
+        <div class="column">
+          <div class="view-tools">
+            <h2>Status</h2>
+            <button id="status-refresh" class="quiet-button" type="button">Odśwież</button>
+          </div>
+          <p id="status-service" class="muted" role="status"></p>
+          <p id="status-error" class="problem" role="alert"></p>
+          <div id="status-body" hidden>
+            <section aria-labelledby="runner-heading">
+              <h2 id="runner-heading">Friday</h2>
+              <h3>Bieżące zadanie</h3>
+              <p id="runner-idle" class="muted">Friday nad niczym nie pracuje.</p>
+              <p id="runner-current"></p>
+              <h3>Kolejka</h3>
+              <p id="queue-empty" class="muted">Żadne zadanie nie czeka.</p>
+              <ol id="runner-queue" class="runner-queue"></ol>
+            </section>
+            <section aria-labelledby="usage-heading">
+              <h2 id="usage-heading">Zużycie</h2>
+              <table class="usage" aria-describedby="usage-hint">
+                <thead>
+                  <tr><th scope="col">Wywołania modelu</th><th scope="col">Dziś</th><th scope="col">7 dni</th></tr>
+                </thead>
+                <tbody id="usage-rows"></tbody>
+                <tfoot id="usage-totals"></tfoot>
+              </table>
+              <p id="usage-hint" class="muted">
+                7 dni to dziś i 6 poprzednich dni. To licznik Jarvisa, a nie stan limitu subskrypcji.
+              </p>
+            </section>
+          </div>
         </div>
       </div>
     </main>

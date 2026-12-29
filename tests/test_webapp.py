@@ -10,20 +10,23 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from jarvis import engine, friday, report_base, review
 from jarvis.api import TOKEN_HEADER, build_app
 from jarvis.config import load_settings
 from jarvis.inbox import PROPOSAL_STATUSES, PROPOSAL_TYPES, InboxStore, TaskDraft, format_task_draft
 from jarvis.tasks import STATUSES, TaskStore
+from jarvis.usage import UsageLog
 from jarvis.webapp import STATIC_DIR
 
 TOKEN = "sekretny-token"
 AUTH = {TOKEN_HEADER: TOKEN}
-SCRIPTS = ("app.js", "tasks.js", "inbox.js")
+SCRIPTS = ("app.js", "tasks.js", "inbox.js", "status.js")
 ASSETS = {
     "/app/": "text/html",
     "/app/app.js": "text/javascript",
     "/app/tasks.js": "text/javascript",
     "/app/inbox.js": "text/javascript",
+    "/app/status.js": "text/javascript",
     "/app/style.css": "text/css",
     "/app/icon.svg": "image/svg+xml",
 }
@@ -90,7 +93,7 @@ def test_every_api_endpoint_still_requires_token(client: TestClient) -> None:
             for headers in ({}, {TOKEN_HEADER: "zly-token"}):
                 assert client.request(method, url, json={}, headers=headers).status_code == 401
                 checked += 1
-    assert checked >= 28  # 14 endpointów, każdy bez tokenu i ze złym
+    assert checked >= 30  # 15 endpointów, każdy bez tokenu i ze złym
 
 
 def test_page_links_only_to_served_files(client: TestClient) -> None:
@@ -218,3 +221,25 @@ def test_refused_approval_explains_reason_and_keeps_proposal(
     assert "T-0099" in response.json()["detail"]
     pending = client.get("/inbox", params={"status": "pending"}, headers=AUTH).json()
     assert [item["id"] for item in pending] == [proposal_id]
+
+
+# --- widok statusu (same endpointy: też test_api.py i test_usage.py) ---
+
+
+def test_status_view_names_every_component() -> None:
+    components = re.search(r"const COMPONENTS = \{(.*?)\}", _static("status.js"))
+    assert components
+    assert set(re.findall(r"(\w+):", components[1])) == {
+        module.COMPONENT for module in (engine, friday, report_base, review)
+    }
+
+
+def test_status_view_data(client: TestClient, tmp_path: Path) -> None:
+    """Droga widoku: bezczynny Friday, pusta kolejka i liczby z licznika."""
+    UsageLog(tmp_path / "logs").record("friday", 1, engine.OUTCOME_RATE_LIMIT)
+    runner = client.get("/runner", headers=AUTH).json()
+    assert (runner["current"], runner["queue"]) == (None, [])
+    usage = client.get("/usage/recent", headers=AUTH).json()
+    for period in ("today", "week"):
+        assert usage[period]["by_component"] == {"friday": 1}
+        assert usage[period]["by_outcome"] == {"rate_limit": 1}

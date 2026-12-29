@@ -143,6 +143,7 @@ PROTECTED = [
     ("get", "/tasks"),
     ("get", "/tasks/T-0001"),
     ("get", "/usage"),
+    ("get", "/usage/recent"),
     ("post", "/tasks/T-0001/run"),
     ("get", "/runner"),
     ("get", "/events"),
@@ -610,6 +611,13 @@ def test_usage_entries_and_summary(client: TestClient, usage: UsageLog) -> None:
     assert body["calls"] == 3
     assert body["by_outcome"] == {"ok": 2, "rate_limit": 1}
     assert [entry["duration_ms"] for entry in body["entries"]] == [100, 50, 10]
+
+
+def test_recent_usage(client: TestClient, usage: UsageLog) -> None:
+    usage.record("jarvis", 100, "ok")
+    counts = {"calls": 1, "by_component": {"jarvis": 1}, "by_outcome": {"ok": 1}}
+    response = client.get("/usage/recent", headers=AUTH)
+    assert response.json() == {"today": counts, "week": counts}
 
 
 # --- start usługi ---

@@ -75,3 +75,17 @@ małe zadanie; zużywa to limit subskrypcji.
 | 30 | W „Inbox” zatwierdź uruchomienie zadania | „Friday zaczyna T-…” albo „czeka w kolejce”; przy odmowie powód, a propozycja nadal czeka | |
 | 31 | Odrzuć propozycję w Telegramie, a potem zatwierdź ją w niezmienionym widoku aplikacji | „…ma już decyzję…”, lista sama się odświeża | |
 | 32 | Zatrzymaj usługę (Ctrl+C) i naciśnij „Odśwież” | „Jarvis nie działa…”, lista zostaje na ekranie | |
+
+## 6. Status
+
+Krok 35 uruchamia prawdziwego Fridaya, więc wybierz dwa małe zadania `todo`; zużywa to limit
+subskrypcji.
+
+| Nr | Krok | Oczekiwany wynik | OK? |
+|---:|---|---|---|
+| 33 | Uruchom usługę i kliknij „Status” | „Usługa działa. Stan z …”, „Friday nad niczym nie pracuje.”, tabela zużycia | |
+| 34 | Wyślij wiadomość w „Rozmowa” i wróć do „Status” | „Rozmowa” i „Razem” większe o 1 w obu kolumnach | |
+| 35 | Uruchom dwa zadania w „Zadania” i wróć do „Status” | Pierwsze jako bieżące z czasem pracy, drugie w kolejce | |
+| 36 | Po minucie „Odśwież” | Czas pracy i godzina stanu są nowsze | |
+| 37 | Kliknij numer zadania | Otwiera się „Zadania” ze szczegółami tego zadania | |
+| 38 | Zatrzymaj usługę (Ctrl+C) i w „Status” naciśnij „Odśwież” | „Jarvis nie działa…”, stare dane znikają | |

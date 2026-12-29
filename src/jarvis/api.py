@@ -269,6 +269,11 @@ def _protected_router(
         """Wpisy licznika wywołań modelu i podsumowanie według wyniku."""
         return usage_summary(usage.read())
 
+    @router.get("/usage/recent")
+    def get_recent_usage() -> dict[str, Any]:
+        """Liczby wywołań modelu z dziś i z ostatnich 7 dni, bez samych wpisów."""
+        return usage.recent()
+
     @router.post("/reports/daily")
     async def daily_report(request: DailyReportRequest) -> dict[str, str]:
         """Zapisz raport dzienny w vaulcie i podaj jego ścieżkę."""

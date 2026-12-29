@@ -455,9 +455,10 @@ button:disabled {
   white-space: pre-wrap;
 }
 
-/* --- Inbox --- */
+/* --- Inbox i status --- */
 
-.inbox {
+.inbox,
+.status-view {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -469,19 +470,21 @@ button:disabled {
   padding-top: 1rem;
 }
 
-.inbox-tools {
+.view-tools {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
 }
 
-.inbox h2 {
+.inbox h2,
+.status-view h2 {
   margin: 0;
   font: 400 1.75rem/1.25 var(--voice);
 }
 
-.inbox section {
+.inbox section,
+.status-view section {
   margin-top: 3rem;
 }
 
@@ -540,6 +543,59 @@ button:disabled {
 
 .archive .task-text {
   padding: 0.25rem 0 1rem;
+}
+
+.status-view h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.status-view p {
+  margin: 0.5rem 0;
+}
+
+.runner-queue {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.link-button {
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brass);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.usage {
+  width: 100%;
+  margin: 1rem 0;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage th,
+.usage td {
+  padding: 0.5rem 0;
+  font-weight: 400;
+  text-align: right;
+}
+
+.usage th:first-child {
+  text-align: left;
+}
+
+.usage thead th {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.usage tfoot tr:first-child > * {
+  border-top: 1px solid var(--line);
+  font-weight: 600;
 }
 
 /* Wąskie okno: albo lista, albo szczegóły. */
