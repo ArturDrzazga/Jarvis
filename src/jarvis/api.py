@@ -38,6 +38,7 @@ from jarvis.inbox import (
 )
 from jarvis.log import setup_logging
 from jarvis.memory import Memory
+from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
 from jarvis.report_base import ReportError, ReportRefusedError
 from jarvis.report_schedule import ReportScheduler
@@ -409,12 +410,14 @@ def build_app(settings: Settings) -> FastAPI:
     inbox = InboxStore(settings.vault_dir)
     usage = UsageLog(settings.log_dir)
     secret_filter = SecretFilter(settings.secret_values)
+    decisions = DecisionLog(settings.vault_dir, secret_filter)
     engine = ConversationEngine(
         store,
         inbox,
         ProfileReader(settings.vault_dir),
         Memory(settings.vault_dir, secret_filter),
-        DecisionLog(settings.vault_dir, secret_filter),
+        decisions,
+        JarvisPreferences(settings.vault_dir, decisions, secret_filter),
         settings.private_dir,
         usage,
         model=settings.chat_model,

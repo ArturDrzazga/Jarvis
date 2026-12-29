@@ -10,6 +10,7 @@ import pytest
 from jarvis.decisions import DecisionLog
 from jarvis.inbox import InboxStore, parse_run_target, parse_task_draft
 from jarvis.memory import Memory
+from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.tools import TOOL_NAMES, build_tools
@@ -31,7 +32,14 @@ def call(store: TaskStore, name: str, args: dict[str, Any]) -> dict[str, Any]:
     vault = store.active_dir.parents[1]
     memory = Memory(vault, clock=lambda: NOW)
     decisions = DecisionLog(vault, clock=lambda: NOW)
-    built = build_tools(store, InboxStore(vault), ProfileReader(vault), memory, decisions)
+    built = build_tools(
+        store,
+        InboxStore(vault),
+        ProfileReader(vault),
+        memory,
+        decisions,
+        JarvisPreferences(vault, decisions),
+    )
     tools = {t.name: t for t in built}
     return asyncio.run(tools[name].handler(args))
 
@@ -56,6 +64,7 @@ def test_tool_names() -> None:
         ProfileReader(unused),
         Memory(unused),
         DecisionLog(unused),
+        JarvisPreferences(unused, DecisionLog(unused)),
     )
     assert tuple(t.name for t in tools) == TOOL_NAMES
     assert TOOL_NAMES == (
@@ -68,6 +77,7 @@ def test_tool_names() -> None:
         "remember",
         "recall",
         "record_decision",
+        "update_preference",
     )
 
 
@@ -256,6 +266,7 @@ def test_no_tool_writes_to_profile(store: TaskStore, tmp_path: Path) -> None:
     args = {"title": "../../10 Profil/X", "goal": "g", "criteria": "c", "task_id": "T-0001"}
     args |= {"text": "../../10 Profil/X", "query": "krótko"}
     args |= {"request": "../../10 Profil/X", "decision": "../../10 Profil/X"}
+    args |= {"preference": "../../10 Profil/X"}
     add_decision_template(tmp_path)
     for name in ("create_task", *TOOL_NAMES):
         assert "is_error" not in call(store, name, args)
@@ -324,3 +335,33 @@ def test_record_decision_reports_file_errors(store: TaskStore, tmp_path: Path) -
     result = call(store, "record_decision", DECISION_ARGS)
     assert result["is_error"] is True
     assert "Nie udało się zapisać decyzji" in text(result)
+
+
+def test_update_preference_adds_changes_and_removes(store: TaskStore, tmp_path: Path) -> None:
+    add_decision_template(tmp_path)
+    path = tmp_path / "50 Agenci" / "Jarvis" / "preferencje.md"
+    result = call(store, "update_preference", {"request": "Bądź zwięzły.", "preference": "Krótko."})
+    assert "is_error" not in result
+    assert "Dodano preferencję: „Krótko.”" in text(result)
+    args = {"request": "Jednak dłużej.", "preference": "Długo.", "replaces": "Krótko."}
+    assert "is_error" not in call(store, "update_preference", args)
+    assert path.read_text(encoding="utf-8") == "# Preferencje Jarvisa\n\n- Długo.\n"
+    args = {"request": "Usuń to.", "replaces": "Długo."}
+    assert "is_error" not in call(store, "update_preference", args)
+    assert "Długo" not in path.read_text(encoding="utf-8")
+    assert len(list((tmp_path / "40 Decyzje").iterdir())) == 3
+
+
+def test_update_preference_reports_errors(store: TaskStore, tmp_path: Path) -> None:
+    args = {"request": "Bądź zwięzły.", "preference": "Krótko."}
+    result = call(store, "update_preference", args)
+    assert result["is_error"] is True
+    assert "brak szablonu decyzji 90 Szablony/decyzja.md" in text(result)
+    add_decision_template(tmp_path)
+    assert call(store, "update_preference", args | {"request": " "})["is_error"] is True
+    assert call(store, "update_preference", {"request": "Zmień."})["is_error"] is True
+    (tmp_path / "40 Decyzje").write_text("plik zamiast folderu", encoding="utf-8")
+    result = call(store, "update_preference", args)
+    assert result["is_error"] is True
+    assert "Nie udało się zmienić preferencji" in text(result)
+    assert not (tmp_path / "50 Agenci" / "Jarvis" / "preferencje.md").exists()

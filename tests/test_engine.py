@@ -9,9 +9,15 @@ import pytest
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock
 
 from jarvis.decisions import DecisionLog
-from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
+from jarvis.engine import (
+    DEFAULT_SYSTEM_PROMPT,
+    PREFERENCES_HEADING,
+    ConversationEngine,
+    load_system_prompt,
+)
 from jarvis.inbox import InboxStore
 from jarvis.memory import Memory
+from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
@@ -48,6 +54,7 @@ def make_engine(tmp_path: Path, fake: FakeQuery, model: str | None = None) -> Co
         ProfileReader(tmp_path / "vault"),
         Memory(tmp_path / "vault"),
         DecisionLog(tmp_path / "vault"),
+        JarvisPreferences(tmp_path / "vault", DecisionLog(tmp_path / "vault")),
         tmp_path / "private",
         UsageLog(tmp_path / "logs"),
         query_fn=fake,
@@ -107,6 +114,12 @@ def test_default_prompt_limits_decisions() -> None:
     assert "opcji nie zapisuj jako decyzji" in DEFAULT_SYSTEM_PROMPT
 
 
+def test_default_prompt_forbids_own_preference_changes() -> None:
+    assert "wprost prosi o trwałą zmianę Twojego zachowania" in DEFAULT_SYSTEM_PROMPT
+    assert "narzędziem update_preference" in DEFAULT_SYSTEM_PROMPT
+    assert "Nigdy nie zmieniaj preferencji z własnej inicjatywy" in DEFAULT_SYSTEM_PROMPT
+
+
 def test_tool_list_is_exact(tmp_path: Path) -> None:
     options = make_engine(tmp_path, FakeQuery()).options()
     assert options.tools == ["WebSearch", "WebFetch"]
@@ -125,6 +138,7 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
             "mcp__jarvis__remember",
             "mcp__jarvis__recall",
             "mcp__jarvis__record_decision",
+            "mcp__jarvis__update_preference",
         ]
     )
     assert options.permission_mode == "dontAsk"
@@ -169,6 +183,21 @@ def test_large_preferences_and_other_notes_stay_out_of_prompt(tmp_path: Path) ->
     (tmp_path / "vault" / "10 Profil" / "O mnie.md").write_text("Lubię góry.", encoding="utf-8")
     options = make_engine(tmp_path, FakeQuery()).options()
     assert options.system_prompt == DEFAULT_SYSTEM_PROMPT
+
+
+def test_jarvis_preferences_follow_profile_and_refresh_each_turn(tmp_path: Path) -> None:
+    write_preferences(tmp_path, "Mów krótko.")
+    engine = make_engine(tmp_path, FakeQuery())
+    before = engine.options().system_prompt
+    path = tmp_path / "vault" / "50 Agenci" / "Jarvis" / "preferencje.md"
+    path.parent.mkdir(parents=True)
+    for text in ("- Bez żartów.", "- Z żartami."):
+        path.write_text(text, encoding="utf-8")
+        assert (
+            engine.options("sesja-1").system_prompt == f"{before}\n\n{PREFERENCES_HEADING}\n{text}"
+        )
+    path.write_text("x" * 2048, encoding="utf-8")
+    assert engine.options().system_prompt == before
 
 
 def test_model_passed_to_sdk_in_new_and_resumed_conversation(tmp_path: Path) -> None:
