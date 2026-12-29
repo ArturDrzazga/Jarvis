@@ -19,6 +19,7 @@ from claude_agent_sdk import (
     TextBlock,
 )
 
+from jarvis.decisions import DecisionLog
 from jarvis.engine import MODEL_ERROR_TEXT, ConversationEngine, Reply
 from jarvis.inbox import InboxStore
 from jarvis.memory import Memory
@@ -72,6 +73,7 @@ def run(tmp_path: Path, fake: ScriptedQuery, session_id: str | None = None) -> R
         InboxStore(tmp_path / "vault"),
         ProfileReader(tmp_path / "vault"),
         Memory(tmp_path / "vault"),
+        DecisionLog(tmp_path / "vault"),
         tmp_path / "private",
         usage(tmp_path),
         query_fn=fake,
@@ -207,6 +209,7 @@ def test_each_call_is_recorded(tmp_path: Path) -> None:
         InboxStore(tmp_path / "vault"),
         ProfileReader(tmp_path / "vault"),
         Memory(tmp_path / "vault"),
+        DecisionLog(tmp_path / "vault"),
         tmp_path / "private",
         usage(tmp_path),
         query_fn=ScriptedQuery([result()]),

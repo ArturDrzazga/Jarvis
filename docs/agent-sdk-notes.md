@@ -126,7 +126,7 @@ Trzy różne opcje, łatwo je pomylić:
                      "mcp__jarvis__propose_run", "mcp__jarvis__create_task",
                      "mcp__jarvis__list_tasks", "mcp__jarvis__show_task",
                      "mcp__jarvis__read_profile", "mcp__jarvis__remember",
-                     "mcp__jarvis__recall"],
+                     "mcp__jarvis__recall", "mcp__jarvis__record_decision"],
       permission_mode="dontAsk",                   # reszta odrzucana
       setting_sources=[],                          # patrz punkt 8
   )

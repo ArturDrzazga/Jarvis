@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from jarvis.decisions import DecisionLog
 from jarvis.inbox import InboxStore, parse_run_target, parse_task_draft
 from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
@@ -29,9 +30,18 @@ def inbox(tmp_path: Path) -> InboxStore:
 def call(store: TaskStore, name: str, args: dict[str, Any]) -> dict[str, Any]:
     vault = store.active_dir.parents[1]
     memory = Memory(vault, clock=lambda: NOW)
-    built = build_tools(store, InboxStore(vault), ProfileReader(vault), memory)
+    decisions = DecisionLog(vault, clock=lambda: NOW)
+    built = build_tools(store, InboxStore(vault), ProfileReader(vault), memory, decisions)
     tools = {t.name: t for t in built}
     return asyncio.run(tools[name].handler(args))
+
+
+def add_decision_template(vault: Path) -> None:
+    path = vault / "90 Szablony" / "decyzja.md"
+    path.parent.mkdir()
+    path.write_text(
+        "---\ndate: x\n---\n\n## Polecenie\n\n## Decyzja\n\n## Uzasadnienie\n", encoding="utf-8"
+    )
 
 
 def text(result: dict[str, Any]) -> str:
@@ -41,7 +51,11 @@ def text(result: dict[str, Any]) -> str:
 def test_tool_names() -> None:
     unused = Path("unused")
     tools = build_tools(
-        TaskStore(unused), InboxStore(unused), ProfileReader(unused), Memory(unused)
+        TaskStore(unused),
+        InboxStore(unused),
+        ProfileReader(unused),
+        Memory(unused),
+        DecisionLog(unused),
     )
     assert tuple(t.name for t in tools) == TOOL_NAMES
     assert TOOL_NAMES == (
@@ -53,6 +67,7 @@ def test_tool_names() -> None:
         "read_profile",
         "remember",
         "recall",
+        "record_decision",
     )
 
 
@@ -240,6 +255,8 @@ def test_no_tool_writes_to_profile(store: TaskStore, tmp_path: Path) -> None:
     before = note.stat().st_mtime_ns
     args = {"title": "../../10 Profil/X", "goal": "g", "criteria": "c", "task_id": "T-0001"}
     args |= {"text": "../../10 Profil/X", "query": "krótko"}
+    args |= {"request": "../../10 Profil/X", "decision": "../../10 Profil/X"}
+    add_decision_template(tmp_path)
     for name in ("create_task", *TOOL_NAMES):
         assert "is_error" not in call(store, name, args)
     assert list(folder.rglob("*")) == [note]
@@ -275,3 +292,35 @@ def test_recall_without_words_or_matches(store: TaskStore) -> None:
     result = call(store, "recall", {"query": "góry"})
     assert "is_error" not in result
     assert "Nic nie znaleziono" in text(result)
+
+
+DECISION_ARGS = {"title": "Baza", "request": "Bierzemy SQLite.", "decision": "Używamy SQLite."}
+
+
+def test_record_decision(store: TaskStore, tmp_path: Path) -> None:
+    add_decision_template(tmp_path)
+    result = call(store, "record_decision", DECISION_ARGS | {"reason": "Jest prosta."})
+    assert "is_error" not in result
+    assert text(result) == "Zapisano decyzję: 2026-12-16 Baza.md"
+    note = (tmp_path / "40 Decyzje" / "2026-12-16 Baza.md").read_text(encoding="utf-8")
+    assert "## Polecenie\n\n> Bierzemy SQLite.\n\n## Decyzja\n\nUżywamy SQLite." in note
+    assert "## Uzasadnienie\n\nJest prosta." in note
+    assert "Używamy SQLite." in text(call(store, "recall", {"query": "SQLite"}))
+
+
+@pytest.mark.parametrize("missing", ["title", "request", "decision"])
+def test_record_decision_requires_fields(store: TaskStore, tmp_path: Path, missing: str) -> None:
+    add_decision_template(tmp_path)
+    assert call(store, "record_decision", DECISION_ARGS | {missing: " "})["is_error"] is True
+    assert not (tmp_path / "40 Decyzje").exists()
+
+
+def test_record_decision_reports_file_errors(store: TaskStore, tmp_path: Path) -> None:
+    result = call(store, "record_decision", DECISION_ARGS)
+    assert result["is_error"] is True
+    assert "brak szablonu 90 Szablony/decyzja.md" in text(result)
+    add_decision_template(tmp_path)
+    (tmp_path / "40 Decyzje").write_text("plik zamiast folderu", encoding="utf-8")
+    result = call(store, "record_decision", DECISION_ARGS)
+    assert result["is_error"] is True
+    assert "Nie udało się zapisać decyzji" in text(result)

@@ -22,6 +22,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import McpSdkServerConfig
 
+from jarvis.decisions import DecisionLog
 from jarvis.inbox import InboxStore
 from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
@@ -48,7 +49,9 @@ decyduje użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopó
 
 Pamięć:
 Gdy użytkownik prosi, żebyś coś zapamiętał, albo podaje trwałą informację o sobie lub ustalenie, \
-zapisz to narzędziem remember i krótko o tym powiedz. Niczego innego nie zapisuj z własnej \
+zapisz to narzędziem remember i krótko o tym powiedz. Gdy użytkownik sam podejmuje w rozmowie \
+decyzję, zapisz ją narzędziem record_decision zamiast remember; swoich sugestii i rozważanych \
+opcji nie zapisuj jako decyzji. Niczego innego nie zapisuj z własnej \
 inicjatywy. Gdy pytanie dotyczy wcześniejszych ustaleń albo użytkownika, najpierw poszukaj \
 narzędziem recall. Nie mów, że coś pamiętasz albo zapisałeś, dopóki narzędzie \
 tego nie potwierdzi."""
@@ -201,6 +204,7 @@ class ConversationEngine:
         inbox: InboxStore,
         profile: ProfileReader,
         memory: Memory,
+        decisions: DecisionLog,
         private_dir: Path,
         usage: UsageLog,
         query_fn: QueryFn = query,
@@ -209,7 +213,7 @@ class ConversationEngine:
         self.system_prompt = load_system_prompt(private_dir)
         self.profile = profile
         self.server = create_sdk_mcp_server(
-            name=SERVER_NAME, tools=build_tools(store, inbox, profile, memory)
+            name=SERVER_NAME, tools=build_tools(store, inbox, profile, memory, decisions)
         )
         self.usage = usage
         self.model = model

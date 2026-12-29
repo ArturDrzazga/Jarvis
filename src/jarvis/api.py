@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.conversations import ConversationLog, Source
+from jarvis.decisions import DecisionLog
 from jarvis.engine import ConversationEngine, Reply
 from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError
@@ -413,6 +414,7 @@ def build_app(settings: Settings) -> FastAPI:
         inbox,
         ProfileReader(settings.vault_dir),
         Memory(settings.vault_dir, secret_filter),
+        DecisionLog(settings.vault_dir, secret_filter),
         settings.private_dir,
         usage,
         model=settings.chat_model,

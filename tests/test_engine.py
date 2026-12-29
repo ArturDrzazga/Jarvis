@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock
 
+from jarvis.decisions import DecisionLog
 from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
 from jarvis.inbox import InboxStore
 from jarvis.memory import Memory
@@ -46,6 +47,7 @@ def make_engine(tmp_path: Path, fake: FakeQuery, model: str | None = None) -> Co
         InboxStore(tmp_path / "vault"),
         ProfileReader(tmp_path / "vault"),
         Memory(tmp_path / "vault"),
+        DecisionLog(tmp_path / "vault"),
         tmp_path / "private",
         UsageLog(tmp_path / "logs"),
         query_fn=fake,
@@ -99,6 +101,12 @@ def test_default_prompt_limits_remembering() -> None:
     assert "narzędziem recall" in DEFAULT_SYSTEM_PROMPT
 
 
+def test_default_prompt_limits_decisions() -> None:
+    assert "Gdy użytkownik sam podejmuje w rozmowie decyzję" in DEFAULT_SYSTEM_PROMPT
+    assert "narzędziem record_decision zamiast remember" in DEFAULT_SYSTEM_PROMPT
+    assert "opcji nie zapisuj jako decyzji" in DEFAULT_SYSTEM_PROMPT
+
+
 def test_tool_list_is_exact(tmp_path: Path) -> None:
     options = make_engine(tmp_path, FakeQuery()).options()
     assert options.tools == ["WebSearch", "WebFetch"]
@@ -116,6 +124,7 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
             "mcp__jarvis__read_profile",
             "mcp__jarvis__remember",
             "mcp__jarvis__recall",
+            "mcp__jarvis__record_decision",
         ]
     )
     assert options.permission_mode == "dontAsk"

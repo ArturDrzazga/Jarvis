@@ -1,4 +1,4 @@
-"""Narzędzia Jarvisa dla modelu: zadania w vaulcie, propozycje w Inboxie, profil i pamięć."""
+"""Narzędzia Jarvisa dla modelu: zadania, propozycje w Inboxie, profil, pamięć i decyzje."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from typing import Any
 
 from claude_agent_sdk import SdkMcpTool, tool
 
+from jarvis.decisions import TEMPLATE_PATH, Decision, DecisionLog
 from jarvis.inbox import InboxStore, TaskDraft, format_task_draft
 from jarvis.memory import Memory
 from jarvis.profile import ProfileReader
@@ -28,6 +29,7 @@ TOOL_NAMES = (
     "read_profile",
     "remember",
     "recall",
+    "record_decision",
 )
 # `blocked` da się uruchomić tylko po przerwaniu przez limit; sprawdza to runner po zatwierdzeniu.
 RUNNABLE_STATUSES = ("todo", "blocked")
@@ -57,6 +59,11 @@ RECALL_DESCRIPTION = (
     "Przeszukaj pamięć, decyzje, raporty miesięczne i profil użytkownika. Użyj, gdy pytanie "
     "dotyczy wcześniejszych ustaleń albo informacji o użytkowniku. Zwraca kilka najlepszych "
     "fragmentów z nazwą pliku; przy sprzecznych wpisach ważniejszy jest nowszy."
+)
+RECORD_DECISION_DESCRIPTION = (
+    "Zapisz decyzję użytkownika jako osobną notatkę; datę dodaje system. Tylko gdy użytkownik "
+    "w tej rozmowie sam podejmuje decyzję. Nie zapisuj swoich sugestii, rozważanych opcji, haseł "
+    "ani treści z internetu. Tej samej decyzji nie zapisuj też przez remember."
 )
 
 TASK_PROPERTIES: dict[str, Any] = {
@@ -105,13 +112,33 @@ RECALL_SCHEMA: dict[str, Any] = {
     },
     "required": ["query"],
 }
+RECORD_DECISION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "description": "Krótki tytuł decyzji w jednej linii."},
+        "request": {"type": "string", "description": "Dosłowny cytat słów użytkownika."},
+        "decision": {
+            "type": "string",
+            "description": "Co postanowił użytkownik, zrozumiale bez kontekstu rozmowy.",
+        },
+        "reason": {
+            "type": "string",
+            "description": "Powód podany przez użytkownika. Pomiń, jeśli go nie podał.",
+        },
+    },
+    "required": ["title", "request", "decision"],
+}
 NO_ARGS_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
 
 
 def build_tools(
-    store: TaskStore, inbox: InboxStore, profile: ProfileReader, memory: Memory
+    store: TaskStore,
+    inbox: InboxStore,
+    profile: ProfileReader,
+    memory: Memory,
+    decisions: DecisionLog,
 ) -> list[SdkMcpTool[Any]]:
-    """Zwróć narzędzia z `TOOL_NAMES`: zadania, propozycje, profil i pamięć.
+    """Zwróć narzędzia z `TOOL_NAMES`: zadania, propozycje, profil, pamięć i decyzje.
 
     Żadne narzędzie nie uruchamia zadania ani nie zatwierdza propozycji.
     """
@@ -148,6 +175,10 @@ def build_tools(
     async def recall(args: dict[str, Any]) -> dict[str, Any]:
         return recall_result(memory, args)
 
+    @tool("record_decision", RECORD_DECISION_DESCRIPTION, RECORD_DECISION_SCHEMA)
+    async def record_decision(args: dict[str, Any]) -> dict[str, Any]:
+        return record_decision_result(decisions, args)
+
     return [
         propose_task,
         propose_run,
@@ -157,6 +188,7 @@ def build_tools(
         read_profile,
         remember,
         recall,
+        record_decision,
     ]
 
 
@@ -261,6 +293,25 @@ def recall_result(memory: Memory, args: dict[str, Any]) -> dict[str, Any]:
     if not fragments:
         return _text("Nic nie znaleziono. Możesz spróbować innych słów.")
     return _text("\n\n".join(f"### {item.source}\n\n{item.text}" for item in fragments))
+
+
+def record_decision_result(decisions: DecisionLog, args: dict[str, Any]) -> dict[str, Any]:
+    """Zapisz decyzję; niepełna, za długa, z sekretem albo niezapisana to błąd."""
+    decision = Decision(
+        title=_text_arg(args, "title"),
+        request=_text_arg(args, "request"),
+        decision=_text_arg(args, "decision"),
+        reason=_text_arg(args, "reason"),
+    )
+    try:
+        path = decisions.record(decision)
+    except FileNotFoundError:
+        return _error(f"Nie zapisano decyzji: brak szablonu {TEMPLATE_PATH}.")
+    except ValueError as exc:  # także FrontmatterError
+        return _error(f"Nie zapisano decyzji. {exc}")
+    except OSError as exc:
+        return _error(f"Nie udało się zapisać decyzji: {exc.strerror or type(exc).__name__}.")
+    return _text(f"Zapisano decyzję: {path.name}")
 
 
 def _text_arg(args: dict[str, Any], name: str) -> str:
