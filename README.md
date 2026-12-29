@@ -175,6 +175,9 @@ Jeśli usługa już działa, aplikacja z niej korzysta i zostawia ją po zakońc
 uruchamia ją sama i zatrzymuje, gdy kończy pracę. Wtedy tracą ją też inni klienci (np. bot
 Telegram), a zadanie, nad którym pracuje Friday, dostaje status `blocked`.
 
+Jak uruchamiać aplikację razem z Windows:
+[`docs/desktop-autostart.md`](docs/desktop-autostart.md).
+
 ## Inbox
 
 Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje propozycję w
@@ -391,4 +394,5 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
 - [`docs/desktop-notes.md`](docs/desktop-notes.md): notatki o oknie, ikonie i tokenie aplikacji desktopowej
 - [`docs/desktop-manual-test.md`](docs/desktop-manual-test.md): test ręczny aplikacji desktopowej
+- [`docs/desktop-autostart.md`](docs/desktop-autostart.md): dodanie aplikacji do autostartu Windows
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia
