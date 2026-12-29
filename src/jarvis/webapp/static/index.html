@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Jarvis</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1 class="wordmark">Jarvis</h1>
+      <button id="new-chat" class="quiet-button" type="button" hidden>Nowa rozmowa</button>
+    </header>
+
+    <main id="login" class="login">
+      <form id="login-form" class="login-form">
+        <h2>Połącz z Jarvisem</h2>
+        <p id="login-hint">
+          Wklej wartość <code>JARVIS_LOCAL_TOKEN</code> z pliku <code>.env</code>.
+          Strona jej nie zapisuje, więc po odświeżeniu trzeba ją podać ponownie.
+        </p>
+        <label for="token">Token</label>
+        <input id="token" type="password" autocomplete="off" spellcheck="false"
+               aria-describedby="login-hint login-error" required>
+        <p id="login-error" class="problem" role="alert"></p>
+        <button id="login-button" class="main-button" type="submit">Połącz</button>
+      </form>
+    </main>
+
+    <main id="chat" class="chat" hidden>
+      <div id="scroller" class="scroller">
+        <div class="column">
+          <p id="empty" class="empty">W czym pomóc?</p>
+          <div id="log" class="log" role="log" aria-label="Rozmowa"></div>
+          <p id="thinking" class="thinking" hidden>
+            <span class="thinking-mark" aria-hidden="true"></span>
+            <span role="status">Jarvis pracuje nad odpowiedzią</span>
+            <span id="elapsed" class="elapsed" aria-hidden="true"></span>
+          </p>
+        </div>
+      </div>
+      <form id="composer" class="composer">
+        <div class="column composer-row">
+          <textarea id="message" rows="1" aria-label="Wiadomość do Jarvisa"
+                    aria-describedby="composer-hint" placeholder="Napisz do Jarvisa"></textarea>
+          <button id="send" class="main-button" type="submit">Wyślij</button>
+          <p id="composer-hint" class="hint">Enter wysyła, Shift+Enter dodaje linię.</p>
+        </div>
+      </form>
+    </main>
+
+    <noscript><p class="problem">Ta strona wymaga włączonego JavaScriptu.</p></noscript>
+  </body>
+</html>

@@ -239,7 +239,12 @@ def test_chat_invalid_body_is_422(
 
 @pytest.mark.parametrize(
     ("body", "source"),
-    [({}, "cli"), ({"source": "voice"}, "voice"), ({"source": "telegram"}, "telegram")],
+    [
+        ({}, "cli"),
+        ({"source": "voice"}, "voice"),
+        ({"source": "telegram"}, "telegram"),
+        ({"source": "app"}, "app"),
+    ],
 )
 def test_chat_turn_is_recorded(
     client: TestClient, usage: UsageLog, body: dict[str, str], source: str

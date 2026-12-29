@@ -56,6 +56,7 @@ from jarvis.tasks import (
     TaskStore,
 )
 from jarvis.usage import UsageLog
+from jarvis.webapp import WebApp
 
 TOKEN_HEADER = "X-Jarvis-Token"
 UNAUTHORIZED_TEXT = f"Brak lub błędny token w nagłówku {TOKEN_HEADER}."
@@ -124,7 +125,9 @@ def create_app(
     token: str,
     scheduler: ReportScheduler | None = None,
 ) -> FastAPI:
-    """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`.
+    """Zbuduj aplikację; endpointy poza `/health` wymagają nagłówka z `token`.
+
+    Bez tokenu są też pliki `/app` i opis API z FastAPI (`/docs`, `/redoc`, `/openapi.json`).
 
     `scheduler` działa w tle od startu do zatrzymania usługi; `None` wyłącza raporty automatyczne.
     """
@@ -154,6 +157,7 @@ def create_app(
     app.include_router(
         _protected_router(engine, queue, store, inbox, usage, events, conversations, reports, token)
     )
+    app.mount("/app", WebApp(), name="app")
     return app
 
 

@@ -338,6 +338,8 @@ wiadomości na minutę, a kolejne czekają. Rozmowy przechodzą przez serwery Te
 ## Bezpieczeństwo
 
 - Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
+  Bez tokenu dostępne są tylko `/health`, pliki strony `/app` i opis API (`/docs`, `/redoc`,
+  `/openapi.json`); nie ma w nich sekretów ani danych.
 - Jarvis ma dostęp tylko do internetu (wyszukiwanie i czytanie stron) oraz własnych narzędzi do
   zadań, propozycji, profilu, pamięci, decyzji i preferencji. Profilu nie może zmienić.
 - Friday edytuje pliki tylko w swoim katalogu roboczym (Edit i Write poza nim są odrzucane) oraz
@@ -370,4 +372,5 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md): test ręczny bota, Inboxu i raportów
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
 - [`docs/desktop-notes.md`](docs/desktop-notes.md): notatki o oknie, ikonie i tokenie aplikacji desktopowej
+- [`docs/desktop-manual-test.md`](docs/desktop-manual-test.md): test ręczny aplikacji desktopowej
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia
