@@ -928,6 +928,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiogram" },
+    { name = "av" },
     { name = "claude-agent-sdk" },
     { name = "fastapi" },
     { name = "faster-whisper" },
@@ -953,6 +954,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiogram", specifier = ">=3.34,<4" },
+    { name = "av", specifier = ">=19.1.0" },
     { name = "claude-agent-sdk", specifier = ">=0.2.195" },
     { name = "fastapi", specifier = ">=0.168.4" },
     { name = "faster-whisper", specifier = ">=1.2.1" },

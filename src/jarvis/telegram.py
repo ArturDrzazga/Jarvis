@@ -1,12 +1,12 @@
-"""Bot Telegram (`jarvis telegram`): long polling, komendy i rozmowa, tylko dla właściciela."""
+"""Bot Telegram (`jarvis telegram`): komendy, rozmowa i głosówki, tylko dla właściciela."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import threading
-from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,18 +15,25 @@ from aiogram.client.session.base import BaseSession
 from aiogram.enums import ChatAction, ChatType
 from aiogram.exceptions import AiogramError, TelegramNetworkError, TelegramUnauthorizedError
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, TelegramObject
+from aiogram.types import BufferedInputFile, Message, TelegramObject
 from aiogram.utils.token import TokenValidationError
+from aiohttp import ClientError as HttpError
 
 from jarvis.client import ClientError
 from jarvis.session import SessionIdle
+from jarvis.voice.stt import SttError
+from jarvis.voice.tts import NoSpeechError, TtsError
 
 START_TEXT = "Cześć, tu Jarvis. Lista komend: /pomoc"
 HELP_TEXT = "/start – powitanie\n/pomoc – ta lista\n/nowa – nowa rozmowa"
 NEW_CONVERSATION_TEXT = "Zaczynamy nową rozmowę."
 UNKNOWN_COMMAND_TEXT = "Nie znam tej komendy. Lista komend: /pomoc"
 EMPTY_REPLY_TEXT = "Jarvis nie podał odpowiedzi. Spróbuj ponownie."
+NOTHING_HEARD_TEXT = "Nic nie usłyszałem w tej głosówce. Spróbuj jeszcze raz."
+VOICE_TOO_LONG_TEXT = "Głosówka jest za długa. Limit to {minutes} minut."
+DOWNLOAD_FAILED_TEXT = "Nie udało się pobrać głosówki. Spróbuj ponownie."
 
+MAX_VOICE_S = 600  # dłuższe nagranie na długo zajęłoby procesor
 MESSAGE_LIMIT = 4096  # limit Telegrama, liczony ostrożnie w jednostkach UTF-16
 TYPING_INTERVAL_S = 4.0  # „pisze…” znika samo po 5 s
 
@@ -37,6 +44,14 @@ API_ERROR_TEXT = "Błąd Telegrama ({name}). Spróbuj ponownie."
 logger = logging.getLogger(__name__)
 
 type ChatCall = Callable[[str, str | None], dict[str, Any]]  # `JarvisClient.chat`
+
+
+@dataclass(frozen=True)
+class VoiceMessages:
+    """Obsługa głosówek: OGG → tekst oraz tekst → OGG (`None`, gdy odpowiada sam tekst)."""
+
+    transcribe: Callable[[bytes], str]
+    synthesize: Callable[[str], bytes] | None = None
 
 
 class TelegramBotError(Exception):
@@ -153,18 +168,66 @@ async def _keep_typing(message: Message) -> None:
         await asyncio.sleep(TYPING_INTERVAL_S)
 
 
-async def _reply_text(
-    message: Message, text: str, conversation: Conversation, chat: ChatCall
-) -> str:
-    """Odpowiedź usługi albo krótki komunikat o błędzie; w trakcie widać „pisze…”."""
+@asynccontextmanager
+async def _typing(message: Message) -> AsyncIterator[None]:
+    """W trakcie bloku pokazuj „pisze…”."""
     typing = asyncio.create_task(_keep_typing(message))
     try:
-        return await conversation.ask(chat, text)
-    except ClientError as exc:
-        logger.warning("Rozmowa nie powiodła się: %s", type(exc).__name__)
-        return str(exc)
+        yield
     finally:
         typing.cancel()
+
+
+async def _answer(
+    message: Message, text: str, conversation: Conversation, chat: ChatCall
+) -> str | None:
+    """Wyślij odpowiedź usługi i ją zwróć; błąd to krótki komunikat i `None`."""
+    try:
+        async with _typing(message):
+            reply = await conversation.ask(chat, text)
+    except ClientError as exc:
+        logger.warning("Rozmowa nie powiodła się: %s", type(exc).__name__)
+        await message.answer(str(exc))
+        return None
+    for part in split_message(reply) or [EMPTY_REPLY_TEXT]:
+        await message.answer(part)
+    return reply
+
+
+async def _hear(message: Message, voice: VoiceMessages) -> str | None:
+    """Tekst głosówki; gdy się nie uda, wyślij krótki komunikat i zwróć `None`."""
+    if message.voice.duration > MAX_VOICE_S:
+        await message.answer(VOICE_TOO_LONG_TEXT.format(minutes=MAX_VOICE_S // 60))
+        return None
+    try:
+        async with _typing(message):
+            data = (await message.bot.download(message.voice)).read()
+            text = (await _in_thread(lambda: voice.transcribe(data))).strip()
+    except (AiogramError, HttpError, TimeoutError) as exc:
+        logger.warning("Nie udało się pobrać głosówki: %s", type(exc).__name__)
+        await message.answer(DOWNLOAD_FAILED_TEXT)
+        return None
+    except SttError as exc:
+        logger.warning("Nie udało się rozpoznać głosówki: %s", type(exc).__name__)
+        await message.answer(str(exc))
+        return None
+    if not text:
+        await message.answer(NOTHING_HEARD_TEXT)
+    return text or None
+
+
+async def _speak(message: Message, text: str, synthesize: Callable[[str], bytes]) -> None:
+    """Wyślij odpowiedź także jako głosówkę; jej tekst właściciel już dostał."""
+    try:
+        async with _typing(message):
+            data = await _in_thread(lambda: synthesize(text))
+    except NoSpeechError:  # np. odpowiedź z samego kodu
+        return
+    except TtsError as exc:
+        logger.warning("Nie udało się przygotować głosówki: %s", type(exc).__name__)
+        await message.answer(str(exc))
+        return
+    await message.answer_voice(BufferedInputFile(data, filename="odpowiedz.ogg"))
 
 
 class LibraryLogHandler(logging.Handler):
@@ -191,7 +254,7 @@ def redirect_library_logs() -> None:
 
 
 def build_dispatcher(
-    allowed_user_id: int, conversation: Conversation, chat: ChatCall
+    allowed_user_id: int, conversation: Conversation, chat: ChatCall, voice: VoiceMessages
 ) -> Dispatcher:
     """Komendy i rozmowa za filtrem, który przepuszcza tylko właściciela w czacie prywatnym."""
     dispatcher = Dispatcher()
@@ -217,9 +280,15 @@ def build_dispatcher(
     @dispatcher.message(F.text)
     async def talk(message: Message) -> None:
         async with conversation.lock:
-            text = await _reply_text(message, message.text or "", conversation, chat)
-            for part in split_message(text) or [EMPTY_REPLY_TEXT]:
-                await message.answer(part)
+            await _answer(message, message.text or "", conversation, chat)
+
+    @dispatcher.message(F.voice)
+    async def talk_by_voice(message: Message) -> None:
+        async with conversation.lock:
+            text = await _hear(message, voice)
+            reply = await _answer(message, text, conversation, chat) if text else None
+            if reply and voice.synthesize:
+                await _speak(message, reply, voice.synthesize)
 
     return dispatcher
 
@@ -261,18 +330,20 @@ def run_bot(
     allowed_user_id: int,
     chat: ChatCall,
     idle: SessionIdle,
+    voice: VoiceMessages,
     session: BaseSession | None = None,
 ) -> None:
     """Uruchom bota do Ctrl+C. `session` podmienia połączenie z Telegramem w testach.
 
-    `chat` wysyła wiadomość do usługi Jarvisa, `idle` wygasza rozmowę po przerwie.
+    `chat` wysyła wiadomość do usługi Jarvisa, `idle` wygasza rozmowę po przerwie,
+    a `voice` zamienia głosówki na tekst i odwrotnie.
 
     Błędy startu zamienia na `TelegramBotError`; ich oryginalna treść jest pomijana.
     """
     redirect_library_logs()
     try:
         bot = Bot(token, session=session)
-        dispatcher = build_dispatcher(allowed_user_id, Conversation(idle=idle), chat)
+        dispatcher = build_dispatcher(allowed_user_id, Conversation(idle=idle), chat, voice)
         asyncio.run(poll(bot, dispatcher))
     except (TokenValidationError, TelegramUnauthorizedError):
         raise TelegramBotError(BAD_TOKEN_TEXT) from None

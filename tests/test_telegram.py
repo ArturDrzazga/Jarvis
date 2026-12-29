@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import numpy as np
 import pytest
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
@@ -23,19 +24,26 @@ from aiogram.exceptions import (
 )
 from aiogram.methods import (
     DeleteWebhook,
+    GetFile,
     GetMe,
     GetUpdates,
     SendChatAction,
     SendMessage,
+    SendVoice,
     TelegramMethod,
 )
-from aiogram.types import Update, User
+from aiogram.types import File, Update, User
+from aiohttp import ClientError as HttpError
 from typer.testing import CliRunner
 
 from jarvis import cli, telegram
 from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient, TransientError
 from jarvis.log import LOGGER_NAME, TELEGRAM_LOG_FILE_NAME, close_logging, setup_logging
 from jarvis.session import SessionIdle
+from jarvis.voice import tts
+from jarvis.voice.ogg import decode_ogg, encode_ogg
+from jarvis.voice.stt import Stt, SttError
+from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, NoSpeechError, Tts, TtsError
 
 TOKEN = "123456:bardzo-tajny-token"
 OWNER = 42
@@ -50,6 +58,7 @@ class FakeSession(BaseSession):
         super().__init__()
         self.calls: list[TelegramMethod[Any]] = []
         self.closed = False
+        self.file: bytes | Exception = b""  # treść pobieranego pliku albo błąd
         self._respond = respond
 
     async def close(self) -> None:
@@ -62,7 +71,9 @@ class FakeSession(BaseSession):
         return self._respond(method)
 
     async def stream_content(self, *args: Any, **kwargs: Any) -> AsyncGenerator[bytes, None]:
-        yield b""
+        if isinstance(self.file, Exception):
+            raise self.file
+        yield self.file
 
     @property
     def sent(self) -> list[tuple[int | str, str]]:
@@ -101,6 +112,13 @@ def no_chat(message: str, session_id: str | None) -> dict[str, Any]:
     raise AssertionError("nieoczekiwane wywołanie /chat")
 
 
+def _no_transcription(data: bytes) -> str:
+    raise AssertionError("nieoczekiwane rozpoznawanie mowy")
+
+
+NO_VOICE = telegram.VoiceMessages(transcribe=_no_transcription)
+
+
 class FakeChat:
     """Zapisuje wywołania `/chat`; odpowiada kolejnymi `replies` (słownik albo wyjątek)."""
 
@@ -125,10 +143,13 @@ def _feed(
     conversation: telegram.Conversation | None = None,
     chat: telegram.ChatCall = no_chat,
     session: FakeSession | None = None,
+    voice: telegram.VoiceMessages | None = None,
 ) -> FakeSession:
     """Przepuść aktualizację przez cały tor bota i zwróć atrapę z wywołaniami."""
     session = session or FakeSession()
-    dispatcher = telegram.build_dispatcher(OWNER, conversation or telegram.Conversation(), chat)
+    dispatcher = telegram.build_dispatcher(
+        OWNER, conversation or telegram.Conversation(), chat, voice or NO_VOICE
+    )
     asyncio.run(dispatcher.feed_update(Bot(TOKEN, session=session), update))
     return session
 
@@ -226,7 +247,7 @@ def test_messages_are_handled_one_at_a_time() -> None:
         return _reply(message.upper())
 
     session = FakeSession()
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), chat)
+    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), chat, NO_VOICE)
     bot = Bot(TOKEN, session=session)
 
     async def feed_both() -> None:
@@ -300,7 +321,7 @@ def test_waiting_for_model_does_not_block_exit() -> None:
         release.wait(10)
         return _reply()
 
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), chat)
+    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), chat, NO_VOICE)
     bot = Bot(TOKEN, session=FakeSession())
 
     async def interrupted() -> None:
@@ -312,6 +333,186 @@ def test_waiting_for_model_does_not_block_exit() -> None:
         asyncio.run(interrupted())
     assert time.monotonic() - started < 5
     release.set()
+
+
+# --- głosówki ---
+
+TONE = Audio((np.sin(np.arange(16000) / 6) * 8000).astype(np.int16).tobytes(), 16000)
+OGG = encode_ogg(TONE)
+
+
+def _voice(user_id: int = OWNER, duration: int = 2) -> Update:
+    voice = {"file_id": "f-1", "file_unique_id": "u-1", "duration": duration}
+    message = {
+        "message_id": 1,
+        "date": 0,
+        "chat": {"id": user_id, "type": "private"},
+        "from": _user(user_id),
+        "voice": voice,
+    }
+    return Update.model_validate({"update_id": 1, "message": message})
+
+
+def _voice_session(file: bytes | Exception = OGG) -> FakeSession:
+    """Atrapa, z której można pobrać głosówkę o podanej treści."""
+
+    def respond(method: TelegramMethod[Any]) -> Any:
+        if isinstance(method, GetFile):
+            return File(file_id="f-1", file_unique_id="u-1", file_path="voice/f.oga")
+        return True
+
+    session = FakeSession(respond)
+    session.file = file
+    return session
+
+
+def _raising(error: Exception) -> Callable[[Any], Any]:
+    def call(argument: Any) -> Any:
+        raise error
+
+    return call
+
+
+def _sent_voices(session: FakeSession) -> list[bytes]:
+    return [c.voice.data for c in session.calls if isinstance(c, SendVoice)]
+
+
+def test_voice_message_is_transcribed_and_answered_with_text() -> None:
+    received: list[bytes] = []
+
+    def transcribe(data: bytes) -> str:
+        received.append(data)
+        return " Która godzina? "
+
+    chat = FakeChat(_reply("Piąta."))
+    conversation = telegram.Conversation(session_id="s-0")
+    session = _feed(
+        _voice(), conversation, chat, _voice_session(), telegram.VoiceMessages(transcribe)
+    )
+    assert received == [OGG]
+    assert chat.calls == [("Która godzina?", "s-0")]
+    assert conversation.session_id == "s-1"
+    assert session.sent == [(OWNER, "Piąta.")]
+    assert _sent_voices(session) == []
+    assert any(isinstance(call, SendChatAction) for call in session.calls)
+
+
+def test_voice_reply_follows_text() -> None:
+    voice = telegram.VoiceMessages(lambda data: "Hej", lambda text: text.encode())
+    session = _feed(
+        _voice(), chat=FakeChat(_reply("Cześć!")), session=_voice_session(), voice=voice
+    )
+    assert session.sent == [(OWNER, "Cześć!")]
+    assert _sent_voices(session) == ["Cześć!".encode()]
+    assert isinstance(session.calls[-1], SendVoice)
+
+
+def test_text_message_gets_no_voice_reply() -> None:
+    voice = telegram.VoiceMessages(_no_transcription, _raising(AssertionError("synteza")))
+    session = _feed(_message("Hej"), chat=FakeChat(_reply()), voice=voice)
+    assert session.sent == [(OWNER, "ok")]
+
+
+def test_service_error_is_not_spoken() -> None:
+    voice = telegram.VoiceMessages(lambda data: "Hej", _raising(AssertionError("synteza")))
+    chat = FakeChat(TransientError(SERVICE_DOWN_TEXT))
+    session = _feed(_voice(), chat=chat, session=_voice_session(), voice=voice)
+    assert session.sent == [(OWNER, SERVICE_DOWN_TEXT)]
+
+
+@pytest.mark.parametrize(
+    ("error", "extra"),
+    [(NoSpeechError("Brak tekstu."), []), (TtsError("Brak modelu."), [(OWNER, "Brak modelu.")])],
+)
+def test_failed_synthesis_keeps_text_reply(error: TtsError, extra: list[Any]) -> None:
+    voice = telegram.VoiceMessages(lambda data: "Hej", _raising(error))
+    session = _feed(_voice(), chat=FakeChat(_reply()), session=_voice_session(), voice=voice)
+    assert session.sent == [(OWNER, "ok"), *extra]
+
+
+def test_silent_voice_message_does_not_reach_model() -> None:
+    voice = telegram.VoiceMessages(lambda data: " ")
+    session = _feed(_voice(), session=_voice_session(), voice=voice)
+    assert session.sent == [(OWNER, telegram.NOTHING_HEARD_TEXT)]
+
+
+def test_unrecognised_voice_message_is_reported() -> None:
+    voice = telegram.VoiceMessages(_raising(SttError("Nie udało się.")))
+    session = _feed(_voice(), session=_voice_session(), voice=voice)
+    assert session.sent == [(OWNER, "Nie udało się.")]
+
+
+@pytest.mark.parametrize("error", [HttpError(TOKEN), TimeoutError(TOKEN)])
+def test_failed_download_is_reported_without_token(
+    error: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    session = _feed(_voice(), session=_voice_session(error))
+    assert session.sent == [(OWNER, telegram.DOWNLOAD_FAILED_TEXT)]
+    assert type(error).__name__ in caplog.text
+    assert TOKEN not in caplog.text
+
+
+def test_too_long_voice_message_is_not_downloaded() -> None:
+    session = _feed(_voice(duration=telegram.MAX_VOICE_S + 1))
+    assert session.sent == [(OWNER, telegram.VOICE_TOO_LONG_TEXT.format(minutes=10))]
+    assert not any(isinstance(call, GetFile) for call in session.calls)
+
+
+def test_stranger_voice_message_is_ignored() -> None:
+    assert _feed(_voice(user_id=STRANGER)).calls == []
+
+
+def _voice_settings(private_dir: Path, voice_reply: bool = True) -> Any:
+    return SimpleNamespace(
+        private_dir=private_dir,
+        stt_model="small",
+        stt_device="cpu",
+        telegram_voice_reply=voice_reply,
+    )
+
+
+def test_voice_messages_use_stt_cleaning_and_pronunciation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    heard: list[Audio] = []
+    spoken: list[str] = []
+
+    def transcribe(self: Stt, audio: Audio) -> str:
+        heard.append(audio)
+        return "tekst"
+
+    def synthesize(self: Tts, text: str) -> Audio:
+        spoken.append(text)
+        return TONE
+
+    monkeypatch.setattr(Stt, "transcribe", transcribe)
+    monkeypatch.setattr(tts.Tts, "synthesize", synthesize)
+    (tmp_path / "pronunciation.txt").write_text("GitHub = githab", encoding="utf-8")
+    voice = cli.build_voice_messages(_voice_settings(tmp_path))
+    assert voice.transcribe(OGG) == "tekst"
+    assert heard[0].duration_s == pytest.approx(TONE.duration_s, abs=0.05)
+    assert voice.synthesize is not None
+    assert decode_ogg(voice.synthesize("To **GitHub**.")).pcm
+    assert spoken == ["To githab."]
+
+
+def test_voice_reply_can_be_disabled(tmp_path: Path) -> None:
+    assert cli.build_voice_messages(_voice_settings(tmp_path, False)).synthesize is None
+
+
+@pytest.mark.slow
+def test_whole_voice_path_with_real_models(tmp_path: Path) -> None:
+    if not DEFAULT_MODEL_PATH.is_file():
+        pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
+    question = encode_ogg(Tts().synthesize("Utwórz zadanie testowe."))
+    voice = cli.build_voice_messages(_voice_settings(tmp_path))
+    chat = FakeChat(_reply("Zadanie zostało utworzone."))
+    session = _feed(_voice(), chat=chat, session=_voice_session(question), voice=voice)
+    [(heard, _)] = chat.calls
+    assert "zadanie" in heard.lower()
+    assert session.sent == [(OWNER, "Zadanie zostało utworzone.")]
+    [reply] = _sent_voices(session)
+    assert "zadanie" in voice.transcribe(reply).lower()
 
 
 # --- podział wiadomości ---
@@ -372,7 +573,7 @@ def test_owner_in_group_is_ignored() -> None:
 def _click(user_id: int) -> tuple[FakeSession, list[str]]:
     """Kliknięcie przycisku: filtr ma objąć też handlery dodane później."""
     clicks: list[str] = []
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat)
+    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat, NO_VOICE)
 
     @dispatcher.callback_query()
     async def on_click(query: Any) -> None:
@@ -408,7 +609,9 @@ def test_filter_covers_buttons() -> None:
 def test_polling_answers_and_keeps_token_and_content_out_of_logs(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    dispatcher: Dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat)
+    dispatcher: Dispatcher = telegram.build_dispatcher(
+        OWNER, telegram.Conversation(), no_chat, NO_VOICE
+    )
     batches = iter([[_message("/start"), _message("/start", user_id=STRANGER)]])
 
     def respond(method: TelegramMethod[Any]) -> Any:
@@ -445,7 +648,7 @@ def test_failed_reply_is_logged_without_details(tmp_path: Path) -> None:
 
     log_file = setup_logging(tmp_path)
     telegram.redirect_library_logs()
-    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat)
+    dispatcher = telegram.build_dispatcher(OWNER, telegram.Conversation(), no_chat, NO_VOICE)
     bot = Bot(TOKEN, session=FakeSession(respond))
     asyncio.run(dispatcher._process_update(bot, _message("/start")))
     log = log_file.read_text(encoding="utf-8")
@@ -468,7 +671,7 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
 
     session = FakeSession(respond)
     with pytest.raises(telegram.TelegramBotError) as raised:
-        telegram.run_bot(TOKEN, OWNER, no_chat, SessionIdle(), session)
+        telegram.run_bot(TOKEN, OWNER, no_chat, SessionIdle(), NO_VOICE, session)
     assert text in str(raised.value)
     assert TOKEN not in str(raised.value)
     assert session.closed
@@ -476,7 +679,7 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
 
 def test_malformed_token_is_not_revealed() -> None:
     with pytest.raises(telegram.TelegramBotError) as raised:
-        telegram.run_bot("zly-token", OWNER, no_chat, SessionIdle(), FakeSession())
+        telegram.run_bot("zly-token", OWNER, no_chat, SessionIdle(), NO_VOICE, FakeSession())
     assert str(raised.value) == telegram.BAD_TOKEN_TEXT
 
 
@@ -511,6 +714,10 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., li
             log_dir=tmp_path,
             log_level="INFO",
             session_idle_min=30,
+            private_dir=tmp_path,
+            stt_model="small",
+            stt_device="cpu",
+            telegram_voice_reply=False,
         )
         client = JarvisClient("http://127.0.0.1:8765", "t", httpx.MockTransport(handler))
         monkeypatch.setattr(cli, "make_client", lambda: client)
@@ -525,10 +732,11 @@ def test_command_starts_bot(install, tmp_path: Path) -> None:
     started = install()
     result = CliRunner().invoke(cli.app, ["telegram"])
     assert result.exit_code == 0, result.output
-    [(token, user_id, chat, idle)] = started
+    [(token, user_id, chat, idle, voice)] = started
     assert (token, user_id) == (TOKEN, OWNER)
     assert chat.__func__ is JarvisClient.chat
     assert isinstance(idle, SessionIdle)
+    assert voice.synthesize is None
     assert (tmp_path / TELEGRAM_LOG_FILE_NAME).exists()
     assert TOKEN not in result.output
 

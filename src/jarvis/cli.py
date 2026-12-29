@@ -12,6 +12,7 @@ from jarvis.client import ClientError, JarvisClient
 from jarvis.config import (
     DEFAULT_ENV_FILE,
     ConfigError,
+    Settings,
     load_private_dir,
     load_session_idle_min,
     load_settings,
@@ -21,6 +22,7 @@ from jarvis.log import TELEGRAM_LOG_FILE_NAME, setup_logging
 from jarvis.session import SessionIdle
 
 if TYPE_CHECKING:
+    from jarvis.telegram import VoiceMessages
     from jarvis.voice.handsfree import HandsFreeLoop
     from jarvis.voice.ptt import VoiceLoop
 
@@ -260,6 +262,7 @@ def telegram() -> None:
             settings.telegram_allowed_user_id,
             client.chat,
             SessionIdle(settings.session_idle_min),
+            build_voice_messages(settings),
         )
     except TelegramBotError as exc:
         _fail(exc)
@@ -267,6 +270,25 @@ def telegram() -> None:
         typer.echo("")
     finally:
         client.close()
+
+
+def build_voice_messages(settings: Settings) -> VoiceMessages:
+    """Głosówki bota: STT z `.env`, a przy `TELEGRAM_VOICE_REPLY` także głos Piper."""
+    from jarvis.telegram import VoiceMessages
+    from jarvis.voice import ogg, pronunciation, speech, stt, tts
+
+    recognizer = stt.Stt.from_settings(settings)
+    speaker = tts.Tts()
+    lexicon = pronunciation.load_pronunciation(settings.private_dir)
+
+    def synthesize(text: str) -> bytes:
+        """Synteza jak w `jarvis say`: czyszczenie tekstu, potem słownik wymowy."""
+        return ogg.encode_ogg(speaker.synthesize(lexicon.apply(speech.clean_for_speech(text))))
+
+    return VoiceMessages(
+        transcribe=lambda data: recognizer.transcribe(ogg.decode_ogg(data)),
+        synthesize=synthesize if settings.telegram_voice_reply else None,
+    )
 
 
 def _warn_if_service_down(client: JarvisClient) -> None:

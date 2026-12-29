@@ -95,6 +95,7 @@ cp .env.example .env
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
 | `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
 | `TELEGRAM_ALLOWED_USER_ID` | Twoje numeryczne ID w Telegramie; bot odpowiada tylko tej osobie | — |
+| `TELEGRAM_VOICE_REPLY` | `true`: na głosówkę bot odpowiada tekstem i głosówką; `false`: samym tekstem | `false` |
 
 Ścieżki względne są liczone od katalogu repo. Zmienne środowiska mają pierwszeństwo przed
 `.env`. Token możesz wygenerować tak:
@@ -220,8 +221,13 @@ uv run jarvis telegram                                        # działa do Ctrl+
 
 Zwykła wiadomość trafia do Jarvisa, więc potrzebna jest też działająca usługa (`jarvis serve`).
 Rozmowa trwa do przerwy z `JARVIS_SESSION_IDLE_MIN` albo do komendy `/nowa`. Długie odpowiedzi
-przychodzą w kilku wiadomościach. Pozostałe komendy to `/start` i `/pomoc`. Głosówek bot jeszcze
-nie obsługuje. Odpowiada wyłącznie właścicielowi w czacie prywatnym. Innych ignoruje, a w
+przychodzą w kilku wiadomościach. Pozostałe komendy to `/start` i `/pomoc`.
+
+Głosówkę (do 10 minut) bot rozpoznaje lokalnie modelem z `JARVIS_STT_MODEL` i odpowiada tekstem,
+a z `TELEGRAM_VOICE_REPLY=true` także głosówką. Pierwsza głosówka po starcie trwa dłużej, bo
+wczytuje się model.
+
+Bot odpowiada wyłącznie właścicielowi w czacie prywatnym. Innych ignoruje, a w
 `telegram.log` zostaje ich ID bez treści wiadomości. Uruchamiaj tylko jednego bota naraz: drugi
 proces z tym samym tokenem powoduje błędy `TelegramConflictError` w logu.
 

@@ -58,6 +58,7 @@ class Settings:
     session_idle_min: int
     telegram_bot_token: str | None = field(repr=False)
     telegram_allowed_user_id: int | None
+    telegram_voice_reply: bool
 
 
 def load_settings(
@@ -95,6 +96,7 @@ def load_settings(
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
         telegram_allowed_user_id=_telegram_user_id(values.get("TELEGRAM_ALLOWED_USER_ID")),
+        telegram_voice_reply=_telegram_voice_reply(values.get("TELEGRAM_VOICE_REPLY")),
     )
 
 
@@ -218,6 +220,14 @@ def _telegram_user_id(raw: str | None) -> int | None:
     if not (raw.isascii() and raw.isdigit()) or int(raw) == 0:
         raise ConfigError("TELEGRAM_ALLOWED_USER_ID musi być dodatnią liczbą całkowitą.")
     return int(raw)
+
+
+def _telegram_voice_reply(raw: str | None) -> bool:
+    """Sparsuj przełącznik odpowiedzi głosem w Telegramie (`true` albo `false`)."""
+    value = (raw or "false").lower()
+    if value not in ("true", "false"):
+        raise ConfigError(f"TELEGRAM_VOICE_REPLY={raw!r} musi mieć wartość true albo false.")
+    return value == "true"
 
 
 def _log_level(raw: str) -> str:
