@@ -24,7 +24,7 @@ from jarvis.engine import (
 )
 from jarvis.review import CommitError, CommitFn, Reviewer, git_commit, run_git
 from jarvis.tasks import Task, TaskStore
-from jarvis.toolguard import friday_hooks
+from jarvis.toolguard import ENV_PROMPT_RULE, ENV_RULES, friday_hooks
 from jarvis.usage import UsageLog
 
 COMPONENT = "friday"
@@ -36,6 +36,7 @@ RULES_TEMPLATE = (
     "- Pracujesz w bieżącym repozytorium na gałęzi `{branch}`; nie tworzysz innych gałęzi.\n"
     "- Nie commitujesz, nie robisz `git push` ani operacji przepisujących historię "
     "(`reset --hard`, `rebase`, `commit --amend`).\n"
+    f"{ENV_PROMPT_RULE}\n"
     "- Na końcu napisz krótkie podsumowanie zmian po polsku."
 )
 RULES = RULES_TEMPLATE.format(branch=DEFAULT_BRANCH)
@@ -71,6 +72,7 @@ FORBIDDEN_TOOLS = (
     "Bash(uv add:*)",
     "Bash(uv remove:*)",
     "Bash(uv pip:*)",
+    *ENV_RULES,
 )
 
 OUTCOME_TIMEOUT = "timeout"
@@ -164,7 +166,7 @@ def build_friday_options(
     Bez ustawień z dysku (`setting_sources=[]`): uprawnienia z `.claude/settings*.json` repo nie
     poszerzają `ALLOWED_TOOLS`, a `CLAUDE.md` nie miesza przebiegu `/nastepne` z runnerem.
 
-    Hook `friday_hooks` odrzuca Edit i Write poza `workdir`.
+    Hook `friday_hooks` odrzuca Edit i Write poza `workdir` oraz dostęp do `.env`.
 
     `resume` wznawia wcześniejszą sesję Fridaya (poprawki po recenzji).
     """

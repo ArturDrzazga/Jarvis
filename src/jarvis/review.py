@@ -16,7 +16,7 @@ from claude_agent_sdk.types import SystemPromptPreset
 
 from jarvis.engine import OUTCOME_FAILURE, OUTCOME_MODEL_ERROR, OUTCOME_OK, QueryFn, Reply, Turn
 from jarvis.tasks import Task
-from jarvis.toolguard import RUFF_COMMANDS, reviewer_hooks
+from jarvis.toolguard import ENV_PROMPT_RULE, ENV_RULES, RUFF_COMMANDS, reviewer_hooks
 from jarvis.usage import UsageLog
 
 COMPONENT = "reviewer"
@@ -32,6 +32,7 @@ FORMAT_RULES = (
     "- Komendy uruchamiaj pojedynczo, bez potoków i przekierowań. Dozwolone są tylko: "
     "`uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `git status`, "
     "`git diff` i `git log`.\n"
+    f"{ENV_PROMPT_RULE}\n"
     "- Sprawdź każde kryterium osobno.\n\n"
     "Pierwsza linia odpowiedzi musi brzmieć dokładnie `WERDYKT: APPROVED` albo "
     "`WERDYKT: CHANGES_REQUESTED`. Dalej po polsku: kryteria (OK/NIE z powodem) "
@@ -49,7 +50,7 @@ ALLOWED_TOOLS = (
     "Bash(git diff:*)",
     "Bash(git log:*)",
 )
-FORBIDDEN_TOOLS = ("Edit", "Write", "NotebookEdit")
+FORBIDDEN_TOOLS = ("Edit", "Write", "NotebookEdit", *ENV_RULES)
 
 APPROVED = "APPROVED"
 CHANGES_REQUESTED = "CHANGES_REQUESTED"
@@ -101,7 +102,8 @@ def load_reviewer_prompt(private_dir: Path) -> str:
 def build_reviewer_options(workdir: Path, prompt: str) -> ClaudeAgentOptions:
     """Opcje sesji recenzenta: odczyt plików, testy, lint i podgląd gita; bez edycji.
 
-    Hook `reviewer_hooks` odrzuca każdą inną komendę Bash, także `--fix` i `--output`.
+    Hook `reviewer_hooks` odrzuca każdą inną komendę Bash, także `--fix` i `--output`,
+    oraz dostęp do `.env`.
     """
     system_prompt: SystemPromptPreset = {
         "type": "preset",
@@ -116,7 +118,7 @@ def build_reviewer_options(workdir: Path, prompt: str) -> ClaudeAgentOptions:
         allowed_tools=list(ALLOWED_TOOLS),
         disallowed_tools=list(FORBIDDEN_TOOLS),
         permission_mode="dontAsk",
-        hooks={"PreToolUse": reviewer_hooks()},
+        hooks={"PreToolUse": reviewer_hooks(workdir)},
         strict_mcp_config=True,
     )
 

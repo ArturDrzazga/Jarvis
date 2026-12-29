@@ -116,9 +116,14 @@ Uwagi niekrytyczne z przeglądu fazy 2.5 (zadanie 14.6). Krytycznych nie było. 
 zadaniu naprawiono zamykanie usługi: podłączony klient `jarvis run` blokował je bez końca,
 a teraz `serve` anuluje trwające żądania po 5 s.
 
-- **Friday i recenzent mogą czytać `.env` (`friday.py`, `review.py`).** `Read` i `Grep` nie mają
+- 🟡 (14.8) **Friday i recenzent mogą czytać `.env` (`friday.py`, `review.py`).** `Read` i `Grep` nie mają
   ograniczeń, a hook pilnuje tylko zapisu. Gdy `FRIDAY_WORKDIR` to repo Jarvisa (domyślnie),
   wartości z `.env` mogą trafić do modelu. Warto zamknąć przed dodaniem tokenu Telegrama.
+  Narzędzia plikowe i Bash odrzucają już `.env`. Zostaje kod uruchamiany przez `uv run pytest`,
+  który nadal może przeczytać dowolny plik, oraz `git diff` i `git log`, gdy `.env` jest w gicie.
+  Hook analizuje tekst komendy, więc inny program czytający cały katalog bez podania nazwy pliku
+  może go ominąć. Szeroki Grep bez `glob` chroni reguła `Read(.env)`, nie hook. Reguł nie
+  sprawdzono w prawdziwej sesji.
 - **Błąd zapisu notatki po udanym commicie (`friday.py`, `_commit`).** Gdy inny program zablokuje
   plik notatki, zadanie dostaje `blocked` albo zostaje w `review`, choć commit już istnieje.
   Po `unblock` Friday zrobi je drugi raz.
