@@ -71,6 +71,23 @@ def serve() -> None:
     run_service()
 
 
+@app.command("app")
+def desktop_app() -> None:
+    """Otwórz okno aplikacji; bez działającej usługi uruchom ją na czas działania okna."""
+    from jarvis.desktop import DesktopError, run_app  # import tu: biblioteka okna
+
+    client = make_client()
+    try:
+        settings = load_settings()
+        run_app(client, f"http://{settings.host}:{settings.port}", settings.local_token or "")
+    except DesktopError as exc:
+        _fail(exc)
+    except KeyboardInterrupt:
+        typer.echo("")
+    finally:
+        client.close()
+
+
 def make_client(
     environ: Mapping[str, str] | None = None, env_file: Path | None = DEFAULT_ENV_FILE
 ) -> JarvisClient:

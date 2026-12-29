@@ -9,7 +9,7 @@ logowania i własnej subskrypcji.
 ## Jak to działa
 
 ```
-klienci (CLI, głos, Telegram)
+klienci (CLI, głos, Telegram, aplikacja)
         │  HTTP, tylko 127.0.0.1, token w nagłówku
         ▼
 usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
@@ -156,6 +156,20 @@ zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unbl
 
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
 (szczegóły w [`docs/task-format.md`](docs/task-format.md)).
+
+## Aplikacja desktopowa
+
+```bash
+uv run jarvis app
+```
+
+Otwiera okno z rozmową, zadaniami, Inboxem, statusem i raportami. Token bierze z `.env`. Wymaga
+Windows i [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), który
+Windows 11 ma zwykle od razu.
+
+Jeśli usługa już działa, okno z niej korzysta i zostawia ją po zamknięciu. Jeśli nie, aplikacja
+uruchamia ją sama i zatrzymuje po zamknięciu okna. Wtedy tracą ją też inni klienci (np. bot
+Telegram), a zadanie, nad którym pracuje Friday, dostaje status `blocked`.
 
 ## Inbox
 

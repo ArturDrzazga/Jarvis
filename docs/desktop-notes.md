@@ -40,7 +40,8 @@ zmiany z 7.0. Różnią się m.in. bezpieczeństwem mostu do Pythona (punkt 4).
 - Potrzebny jest **WebView2 Runtime**. Na tym komputerze jest zainstalowany.
   <https://github.com/r0x0r/pywebview/blob/master/docs/guide/web_engine.md>
 - Wersja 6.x ma jeszcze stary silnik MSHTML (usunięty w 7.0), więc trzeba podać
-  `gui="edgechromium"`. Zachowania bez WebView2 nie sprawdzałem.
+  `gui="edgechromium"`. Bez WebView2 i tak wybiera MSHTML (widać to w kodzie `winforms.py`), więc
+  `jarvis app` sprawdza silnik w zdarzeniu `initialized` i zamiast okna pokazuje błąd.
 - Domyślny `private_mode=True` kasuje ciasteczka i pamięć strony przy zamknięciu. Zostawiamy go.
   <https://github.com/r0x0r/pywebview/blob/master/docs/guide/architecture.md>
 - `text_select` jest domyślnie wyłączone. Do kopiowania odpowiedzi trzeba `text_select=True`.

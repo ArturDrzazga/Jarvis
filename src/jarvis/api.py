@@ -488,7 +488,19 @@ def ensure_port_free(host: str, port: int) -> None:
 
 
 def serve() -> None:
-    """Start usługi (`jarvis serve`): strażnik, konfiguracja, logi, porządki, uvicorn.
+    """Start usługi (`jarvis serve`); działa do Ctrl+C."""
+    app, options = _prepare_service()
+    uvicorn.run(app, **options)
+
+
+def build_server() -> uvicorn.Server:
+    """Ta sama usługa co w `serve`, gotowa do uruchomienia w wątku aplikacji desktopowej."""
+    app, options = _prepare_service()
+    return uvicorn.Server(uvicorn.Config(app, **options))
+
+
+def _prepare_service() -> tuple[FastAPI, dict[str, Any]]:
+    """Strażnik, konfiguracja, logi i porządki przed startem; zwraca też opcje uvicorna.
 
     Port jest sprawdzany przed odzyskiwaniem zadań, żeby druga, omyłkowo uruchomiona usługa nie
     zablokowała zadania, nad którym pracuje pierwsza.
@@ -510,9 +522,8 @@ def serve() -> None:
         events.record_run(store, task_id, OUTCOME_INTERRUPTED, RESTART_TEXT)
     if removed := ConversationLog(settings.log_dir).remove_old():
         logger.info("Usunięto stare zapisy rozmów: %s", ", ".join(removed))
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_S,
-    )
+    return app, {
+        "host": settings.host,
+        "port": settings.port,
+        "timeout_graceful_shutdown": SHUTDOWN_TIMEOUT_S,
+    }

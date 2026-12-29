@@ -104,3 +104,18 @@ zużywa limit subskrypcji.
 | 42 | Dopisz w Obsidianie linię w otwartym raporcie i naciśnij „Odśwież” | Podgląd pokazuje nową linię | |
 | 43 | Zwęź okno do ok. 400 px i otwórz raport | Widać sam podgląd; „Wróć do listy” pokazuje listę | |
 | 44 | Zatrzymaj usługę (Ctrl+C) i naciśnij „Odśwież” | „Jarvis nie działa…” | |
+
+## 8. Okno aplikacji
+
+Zacznij bez działającej usługi (`jarvis serve` zatrzymane). Kroki 46–48 dotyczą usługi
+uruchomionej przez aplikację, a 49–51 usługi uruchomionej wcześniej.
+
+| Nr | Krok | Oczekiwany wynik | OK? |
+|---:|---|---|---|
+| 45 | `uv run jarvis app` | Po chwili otwiera się ciemne okno „Jarvis” od razu z rozmową, bez pytania o token | |
+| 46 | Wyślij wiadomość i zaznacz odpowiedź myszą | Jarvis odpowiada, tekst da się skopiować | |
+| 47 | W drugim terminalu `uv run jarvis usage` | Licznik: usługa działa razem z oknem | |
+| 48 | Zamknij okno i powtórz `uv run jarvis usage` | Komenda `app` kończy się po kilku sekundach, potem „Jarvis nie działa…” | |
+| 49 | `uv run jarvis serve`, a w drugim terminalu `uv run jarvis app` | Okno otwiera się i korzysta z działającej usługi | |
+| 50 | Zamknij okno i uruchom `uv run jarvis usage` | Licznik: usługa nadal działa | |
+| 51 | Zatrzymaj usługę (Ctrl+C) | Terminal `serve` kończy pracę jak zwykle | |
