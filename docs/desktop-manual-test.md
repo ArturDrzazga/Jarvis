@@ -40,3 +40,21 @@ Zużywa limit subskrypcji (kilka krótkich wiadomości).
 | 12 | Uruchom usługę ponownie i wyślij jeszcze raz | Normalna odpowiedź, bez ponownego podawania tokenu | |
 | 13 | Zwęź okno do ok. 400 px | Nic się nie nakłada i nie ma poziomego paska przewijania | |
 | 14 | Przejdź po stronie klawiszem Tab | Widać, który element jest zaznaczony | |
+
+## 4. Zadania
+
+Potrzebne są dwa zadania w vaulcie: jedno `todo` i jedno `blocked`. Kroki 21 i 22 uruchamiają
+prawdziwego Fridaya, więc wybierz małe zadanie; zużywa to limit subskrypcji.
+
+| Nr | Krok | Oczekiwany wynik | OK? |
+|---:|---|---|---|
+| 15 | Kliknij „Zadania” | Lista od najnowszych, z numerem i statusem; „Nowa rozmowa” znika | |
+| 16 | Zmień „Status” na „Zablokowane”, potem na „Wszystkie” | Lista pokazuje tylko wybrane zadania, potem znów wszystkie | |
+| 17 | Kliknij zadanie | Obok widać cel, kryteria i log jako zwykły tekst | |
+| 18 | Otwórz zadanie `blocked` i naciśnij „Odblokuj” | „Odblokowano…”, status „Do zrobienia”, nowy wpis w logu | |
+| 19 | Otwórz zadanie `todo` i naciśnij „Uruchom” | Pytanie o potwierdzenie; zadanie jeszcze nie rusza | |
+| 20 | „Anuluj” | Wraca „Uruchom”, status bez zmian | |
+| 21 | „Uruchom”, potem „Uruchom zadanie” | „Friday zaczyna…” albo powód odmowy (np. zła gałąź, brudne repo) | |
+| 22 | Po chwili „Odśwież” | Status „W toku”, w logu są nowe wpisy | |
+| 23 | Wróć do „Rozmowa” | Wcześniejsza rozmowa nadal jest widoczna | |
+| 24 | Zwęź okno do ok. 400 px i otwórz zadanie | Widać same szczegóły; „Wróć do listy” pokazuje listę | |

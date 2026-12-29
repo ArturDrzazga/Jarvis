@@ -8,10 +8,15 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="style.css">
     <script src="app.js" defer></script>
+    <script src="tasks.js" defer></script>
   </head>
   <body>
     <header class="topbar">
       <h1 class="wordmark">Jarvis</h1>
+      <nav id="nav" class="nav" aria-label="Widoki" hidden>
+        <button type="button" data-view="chat">Rozmowa</button>
+        <button type="button" data-view="tasks">Zadania</button>
+      </nav>
       <button id="new-chat" class="quiet-button" type="button" hidden>Nowa rozmowa</button>
     </header>
 
@@ -50,6 +55,60 @@
           <p id="composer-hint" class="hint">Enter wysyła, Shift+Enter dodaje linię.</p>
         </div>
       </form>
+    </main>
+
+    <main id="tasks" class="tasks" hidden>
+      <section class="task-browser" aria-label="Lista zadań">
+        <div class="task-tools">
+          <label for="task-filter">Status</label>
+          <select id="task-filter">
+            <option value="">Wszystkie</option>
+            <option value="todo">Do zrobienia</option>
+            <option value="in_progress">W toku</option>
+            <option value="review">Recenzja</option>
+            <option value="blocked">Zablokowane</option>
+            <option value="done">Gotowe</option>
+          </select>
+          <button id="task-refresh" class="quiet-button" type="button">Odśwież</button>
+        </div>
+        <p id="task-list-error" class="problem" role="alert"></p>
+        <p id="task-empty" class="muted" hidden></p>
+        <ul id="task-list" class="task-list"></ul>
+      </section>
+
+      <section class="task-detail" aria-label="Szczegóły zadania">
+        <button id="task-back" class="quiet-button task-back" type="button">Wróć do listy</button>
+        <p id="task-hint" class="muted">Wybierz zadanie z listy, żeby zobaczyć jego treść i log.</p>
+        <p id="task-notice" class="notice" role="status"></p>
+        <p id="task-error" class="problem" role="alert"></p>
+        <article id="task-body" hidden>
+          <h2 id="task-title"></h2>
+          <dl class="task-facts">
+            <div><dt>Numer</dt><dd id="task-id"></dd></div>
+            <div><dt>Status</dt><dd id="task-status"></dd></div>
+            <div><dt>Priorytet</dt><dd id="task-priority"></dd></div>
+            <div><dt>Utworzone</dt><dd id="task-created"></dd></div>
+            <div><dt>Zmienione</dt><dd id="task-updated"></dd></div>
+          </dl>
+          <button id="task-run" class="main-button" type="button">Uruchom</button>
+          <div id="task-confirm" class="task-confirm" role="group" aria-labelledby="task-question" hidden>
+            <p id="task-question">
+              Friday zacznie pracę: zmieni pliki w swoim katalogu roboczym i zużyje limit
+              subskrypcji. Uruchomić?
+            </p>
+            <button id="task-confirm-run" class="main-button" type="button">Uruchom zadanie</button>
+            <button id="task-cancel" class="quiet-button" type="button">Anuluj</button>
+          </div>
+          <div id="task-blocked">
+            <button id="task-unblock" class="main-button" type="button">Odblokuj</button>
+            <p class="muted">
+              Po odblokowaniu Friday zacznie zadanie od nowa. Jeśli zatrzymał je limit, możesz
+              zamiast tego wznowić pracę komendą <code id="task-command"></code>.
+            </p>
+          </div>
+          <div id="task-sections"></div>
+        </article>
+      </section>
     </main>
 
     <noscript><p class="problem">Ta strona wymaga włączonego JavaScriptu.</p></noscript>

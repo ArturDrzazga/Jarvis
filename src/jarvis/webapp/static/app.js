@@ -1,4 +1,4 @@
-// Interfejs Jarvisa: tylko wysyła wiadomości do API i pokazuje odpowiedzi jako zwykły tekst.
+// Interfejs Jarvisa: token, przełączanie widoków i rozmowa. Zadania są w tasks.js.
 "use strict";
 
 const TOKEN_HEADER = "X-Jarvis-Token";
@@ -59,7 +59,7 @@ async function connect(candidate) {
     await callApi("GET", "/runner", { withToken: candidate });
     token = candidate;
     byId("token").value = "";
-    showChat();
+    showView("chat");
   } catch (error) {
     showLogin(error.status === 401 ? BAD_TOKEN_TEXT : error.message);
   } finally {
@@ -69,19 +69,28 @@ async function connect(candidate) {
 
 function showLogin(problem) {
   token = null;
-  byId("chat").hidden = true;
-  byId("new-chat").hidden = true;
-  byId("login").hidden = false;
+  showView("login");
   byId("login-error").textContent = problem;
   byId("token").focus();
 }
 
-function showChat() {
-  byId("login").hidden = true;
-  byId("chat").hidden = false;
-  byId("new-chat").hidden = false;
-  fitMessage();
-  byId("message").focus();
+// --- widoki ---
+
+/** Pokaż jeden widok (`login`, `chat`, `tasks`), a resztę ukryj. */
+function showView(name) {
+  for (const view of document.querySelectorAll("main")) view.hidden = view.id !== name;
+  byId("nav").hidden = name === "login";
+  byId("new-chat").hidden = name !== "chat";
+  for (const tab of byId("nav").querySelectorAll("button")) {
+    if (tab.dataset.view === name) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  if (name === "chat") {
+    fitMessage();
+    scrollToEnd();
+    byId("message").focus();
+  }
+  if (name === "tasks") refreshTasks();
 }
 
 // --- rozmowa ---
@@ -184,6 +193,11 @@ byId("message").addEventListener("keydown", (event) => {
 });
 
 byId("new-chat").addEventListener("click", newConversation);
+
+byId("nav").addEventListener("click", (event) => {
+  const view = event.target.dataset.view;
+  if (view) showView(view);
+});
 
 // Okno aplikacji (pywebview) podaje token samo; w zwykłej przeglądarce to zdarzenie nie zachodzi.
 window.addEventListener("pywebviewready", async () => {

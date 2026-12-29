@@ -12,12 +12,16 @@ from fastapi.testclient import TestClient
 
 from jarvis.api import TOKEN_HEADER, build_app
 from jarvis.config import load_settings
+from jarvis.tasks import STATUSES, TaskStore
 from jarvis.webapp import STATIC_DIR
 
 TOKEN = "sekretny-token"
+AUTH = {TOKEN_HEADER: TOKEN}
+SCRIPTS = ("app.js", "tasks.js")
 ASSETS = {
     "/app/": "text/html",
     "/app/app.js": "text/javascript",
+    "/app/tasks.js": "text/javascript",
     "/app/style.css": "text/css",
     "/app/icon.svg": "image/svg+xml",
 }
@@ -89,7 +93,7 @@ def test_every_api_endpoint_still_requires_token(client: TestClient) -> None:
 
 def test_page_links_only_to_served_files(client: TestClient) -> None:
     links = re.findall(r'(?:src|href)="([^"]+)"', _static("index.html"))
-    assert set(links) == {"app.js", "style.css", "icon.svg"}
+    assert set(links) == {*SCRIPTS, "style.css", "icon.svg"}
     for link in links:
         assert client.get(f"/app/{link}").status_code == 200
 
@@ -99,17 +103,21 @@ def test_page_works_with_its_content_policy() -> None:
     page = _static("index.html")
     assert "<style" not in page
     assert not re.search(r"\s(?:style|on\w+)=", page)
-    assert re.findall(r"<script[^>]*>", page) == ['<script src="app.js" defer>']
+    assert re.findall(r"<script[^>]*>", page) == [
+        f'<script src="{name}" defer>' for name in SCRIPTS
+    ]
 
 
-def test_script_uses_only_existing_elements() -> None:
+@pytest.mark.parametrize("name", SCRIPTS)
+def test_script_uses_only_existing_elements(name: str) -> None:
     ids = set(re.findall(r'\bid="([^"]+)"', _static("index.html")))
-    used = set(re.findall(r'byId\("([^"]+)"\)', _static("app.js")))
+    used = set(re.findall(r'byId\("([^"]+)"\)', _static(name)))
     assert used and used <= ids
 
 
-def test_script_shows_replies_as_text_and_does_not_store_token() -> None:
-    script = re.sub(r"//[^\n]*|/\*.*?\*/", "", _static("app.js"), flags=re.DOTALL)
+@pytest.mark.parametrize("name", SCRIPTS)
+def test_script_shows_replies_as_text_and_does_not_store_token(name: str) -> None:
+    script = re.sub(r"//[^\n]*|/\*.*?\*/", "", _static(name), flags=re.DOTALL)
     for forbidden in (
         "innerHTML",
         "outerHTML",
@@ -121,3 +129,41 @@ def test_script_shows_replies_as_text_and_does_not_store_token() -> None:
         "location",
     ):
         assert forbidden not in script
+
+
+# --- widok zadań (same endpointy: też test_api.py) ---
+
+
+def test_task_filter_offers_every_status(client: TestClient) -> None:
+    select = re.search(r'<select id="task-filter">(.*?)</select>', _static("index.html"), re.DOTALL)
+    assert select
+    values = re.findall(r'<option value="([^"]*)">', select[1])
+    assert sorted(values) == sorted(["", *STATUSES])
+    for status in STATUSES:
+        assert re.search(rf"^  {status}: ", _static("tasks.js"), re.MULTILINE)
+        assert client.get("/tasks", params={"status": status}, headers=AUTH).status_code == 200
+
+
+def test_blocked_task_is_unblocked_and_shows_log(client: TestClient, tmp_path: Path) -> None:
+    """Droga widoku: lista `blocked`, „Odblokuj”, szczegóły z nowym statusem i logiem."""
+    store = TaskStore(tmp_path / "vault")
+    task_id = store.create("<b>Tytuł</b>", goal="Cel.").id
+    store.update_status(task_id, "blocked")
+    listed = client.get("/tasks", params={"status": "blocked"}, headers=AUTH).json()
+    assert [(task["id"], task["title"]) for task in listed] == [(task_id, "<b>Tytuł</b>")]
+    assert client.post(f"/tasks/{task_id}/unblock", headers=AUTH).status_code == 200
+    detail = client.get(f"/tasks/{task_id}", headers=AUTH).json()
+    assert detail["status"] == "todo"
+    assert "odblokowano zadanie" in detail["log"]
+    assert client.get("/tasks", params={"status": "blocked"}, headers=AUTH).json() == []
+
+
+def test_refused_run_explains_reason(client: TestClient, tmp_path: Path) -> None:
+    """Widok pokazuje `detail`, więc odmowa musi podać powód."""
+    store = TaskStore(tmp_path / "vault")
+    task_id = store.create("Zadanie").id
+    store.update_status(task_id, "blocked")
+    response = client.post(f"/tasks/{task_id}/run", headers=AUTH)
+    assert response.status_code == 409
+    assert task_id in response.json()["detail"]
+    assert store.get(task_id).status == "blocked"
