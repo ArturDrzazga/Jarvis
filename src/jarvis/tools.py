@@ -1,4 +1,4 @@
-"""Narzędzia Jarvisa dla modelu: zadania w vaulcie i propozycje w Inboxie."""
+"""Narzędzia Jarvisa dla modelu: zadania w vaulcie, propozycje w Inboxie i odczyt profilu."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 from claude_agent_sdk import SdkMcpTool, tool
 
 from jarvis.inbox import InboxStore, TaskDraft, format_task_draft
+from jarvis.profile import ProfileReader
 from jarvis.tasks import (
     PRIORITIES,
     STATUSES,
@@ -17,7 +18,14 @@ from jarvis.tasks import (
 )
 
 SERVER_NAME = "jarvis"
-TOOL_NAMES = ("propose_task", "propose_run", "create_task", "list_tasks", "show_task")
+TOOL_NAMES = (
+    "propose_task",
+    "propose_run",
+    "create_task",
+    "list_tasks",
+    "show_task",
+    "read_profile",
+)
 # `blocked` da się uruchomić tylko po przerwaniu przez limit; sprawdza to runner po zatwierdzeniu.
 RUNNABLE_STATUSES = ("todo", "blocked")
 
@@ -32,6 +40,10 @@ PROPOSE_RUN_DESCRIPTION = (
 CREATE_TASK_DESCRIPTION = (
     "Utwórz od razu zadanie dla Fridaya z celem i kryteriami. Tylko na wyraźne polecenie "
     "użytkownika „utwórz zadanie”; w pozostałych przypadkach użyj propose_task."
+)
+READ_PROFILE_DESCRIPTION = (
+    "Przeczytaj profil użytkownika: jego preferencje i informacje o nim. Użyj, gdy odpowiedź "
+    "zależy od tego, kim jest użytkownik albo co lubi. Tylko odczyt: profilu nie można zmienić."
 )
 
 TASK_PROPERTIES: dict[str, Any] = {
@@ -66,10 +78,13 @@ TASK_ID_SCHEMA: dict[str, Any] = {
     "properties": {"task_id": {"type": "string", "description": "Identyfikator, np. T-0001."}},
     "required": ["task_id"],
 }
+NO_ARGS_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
 
 
-def build_tools(store: TaskStore, inbox: InboxStore) -> list[SdkMcpTool[Any]]:
-    """Zwróć narzędzia z `TOOL_NAMES`: zadania w `store`, propozycje w `inbox`.
+def build_tools(
+    store: TaskStore, inbox: InboxStore, profile: ProfileReader
+) -> list[SdkMcpTool[Any]]:
+    """Zwróć narzędzia z `TOOL_NAMES`: zadania w `store`, propozycje w `inbox`, odczyt `profile`.
 
     Żadne narzędzie nie uruchamia zadania ani nie zatwierdza propozycji.
     """
@@ -94,7 +109,11 @@ def build_tools(store: TaskStore, inbox: InboxStore) -> list[SdkMcpTool[Any]]:
     async def show_task(args: dict[str, Any]) -> dict[str, Any]:
         return show_task_result(store, args)
 
-    return [propose_task, propose_run, create_task, list_tasks, show_task]
+    @tool("read_profile", READ_PROFILE_DESCRIPTION, NO_ARGS_SCHEMA)
+    async def read_profile(args: dict[str, Any]) -> dict[str, Any]:
+        return read_profile_result(profile)
+
+    return [propose_task, propose_run, create_task, list_tasks, show_task, read_profile]
 
 
 def propose_task_result(inbox: InboxStore, args: dict[str, Any]) -> dict[str, Any]:
@@ -171,6 +190,11 @@ def show_task_result(store: TaskStore, args: dict[str, Any]) -> dict[str, Any]:
     except TaskFormatError as exc:
         return _error(str(exc))
     return _text(serialize_task(task))
+
+
+def read_profile_result(profile: ProfileReader) -> dict[str, Any]:
+    """Zwróć treść notatek profilu (z limitem rozmiaru) albo informację, że ich nie ma."""
+    return _text(profile.read() or "Profil jest pusty: nie ma w nim żadnych notatek.")
 
 
 def _text_arg(args: dict[str, Any], name: str) -> str:

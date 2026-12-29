@@ -23,6 +23,7 @@ from claude_agent_sdk import (
 from claude_agent_sdk.types import McpSdkServerConfig
 
 from jarvis.inbox import InboxStore
+from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.tools import SERVER_NAME, TOOL_NAMES, build_tools
 from jarvis.usage import UsageLog
@@ -43,6 +44,7 @@ narzędziem propose_task z jasnym celem i kryteriami ukończenia. Narzędzia cre
 tylko wtedy, gdy użytkownik wyraźnie poleci „utwórz zadanie”. Nigdy nie uruchamiasz zadania: \
 możesz najwyżej zaproponować uruchomienie narzędziem propose_run. O zatwierdzeniu propozycji \
 decyduje użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopóki jej nie zatwierdzi."""
+PREFERENCES_HEADING = "Preferencje użytkownika z jego profilu:"
 BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
 ALLOWED_TOOLS = (*BUILTIN_TOOLS, *(f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES))
@@ -143,6 +145,13 @@ def load_system_prompt(private_dir: Path) -> str:
     return DEFAULT_SYSTEM_PROMPT
 
 
+def with_preferences(system_prompt: str, preferences: str) -> str:
+    """Dołącz preferencje użytkownika na końcu promptu; puste niczego nie zmieniają."""
+    if not preferences:
+        return system_prompt
+    return f"{system_prompt}\n\n{PREFERENCES_HEADING}\n{preferences}"
+
+
 def build_options(
     system_prompt: str,
     server: McpSdkServerConfig,
@@ -173,6 +182,7 @@ class ConversationEngine:
     Każde wywołanie modelu trafia do licznika `usage`. Błąd limitu lub sieci
     nie przerywa działania: `chat` zwraca wtedy komunikat po polsku.
     `inbox` musi być tym samym obiektem, którego używa API usługi (blokada jest w pamięci).
+    Krótkie preferencje z `profile` są czytane przed każdą turą, więc zmiana działa od razu.
     `model` dotyczy tylko rozmowy (`JARVIS_CHAT_MODEL`); `None` to domyślny model SDK.
     `query_fn` domyślnie to `claude_agent_sdk.query` (w testach można podać atrapę).
     """
@@ -181,20 +191,25 @@ class ConversationEngine:
         self,
         store: TaskStore,
         inbox: InboxStore,
+        profile: ProfileReader,
         private_dir: Path,
         usage: UsageLog,
         query_fn: QueryFn = query,
         model: str | None = None,
     ) -> None:
         self.system_prompt = load_system_prompt(private_dir)
-        self.server = create_sdk_mcp_server(name=SERVER_NAME, tools=build_tools(store, inbox))
+        self.profile = profile
+        self.server = create_sdk_mcp_server(
+            name=SERVER_NAME, tools=build_tools(store, inbox, profile)
+        )
         self.usage = usage
         self.model = model
         self._query = query_fn
 
     def options(self, session_id: str | None = None) -> ClaudeAgentOptions:
         """Opcje dla nowej rozmowy albo kontynuacji sesji `session_id`."""
-        return build_options(self.system_prompt, self.server, resume=session_id, model=self.model)
+        prompt = with_preferences(self.system_prompt, self.profile.prompt_preferences())
+        return build_options(prompt, self.server, resume=session_id, model=self.model)
 
     async def chat(self, message: str, session_id: str | None = None) -> Reply:
         """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę.

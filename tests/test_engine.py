@@ -10,6 +10,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage
 
 from jarvis.engine import DEFAULT_SYSTEM_PROMPT, ConversationEngine, load_system_prompt
 from jarvis.inbox import InboxStore
+from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -42,6 +43,7 @@ def make_engine(tmp_path: Path, fake: FakeQuery, model: str | None = None) -> Co
     return ConversationEngine(
         TaskStore(tmp_path / "vault"),
         InboxStore(tmp_path / "vault"),
+        ProfileReader(tmp_path / "vault"),
         tmp_path / "private",
         UsageLog(tmp_path / "logs"),
         query_fn=fake,
@@ -101,6 +103,7 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
             "mcp__jarvis__create_task",
             "mcp__jarvis__list_tasks",
             "mcp__jarvis__show_task",
+            "mcp__jarvis__read_profile",
         ]
     )
     assert options.permission_mode == "dontAsk"
@@ -122,6 +125,29 @@ def test_system_prompt_passed_to_sdk(tmp_path: Path) -> None:
     fake = FakeQuery()
     asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
     assert fake.calls[0][1].system_prompt == "Prompt."
+
+
+def write_preferences(tmp_path: Path, text: str) -> None:
+    folder = tmp_path / "vault" / "10 Profil"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Preferencje.md").write_text(text, encoding="utf-8")
+
+
+def test_small_preferences_join_prompt_and_refresh_each_turn(tmp_path: Path) -> None:
+    engine = make_engine(tmp_path, FakeQuery())
+    assert engine.options().system_prompt == DEFAULT_SYSTEM_PROMPT
+    for text in ("Mów krótko.", "Mów dłużej."):
+        write_preferences(tmp_path, text)
+        assert engine.options("sesja-1").system_prompt == (
+            f"{DEFAULT_SYSTEM_PROMPT}\n\nPreferencje użytkownika z jego profilu:\n{text}"
+        )
+
+
+def test_large_preferences_and_other_notes_stay_out_of_prompt(tmp_path: Path) -> None:
+    write_preferences(tmp_path, "x" * 2048)
+    (tmp_path / "vault" / "10 Profil" / "O mnie.md").write_text("Lubię góry.", encoding="utf-8")
+    options = make_engine(tmp_path, FakeQuery()).options()
+    assert options.system_prompt == DEFAULT_SYSTEM_PROMPT
 
 
 def test_model_passed_to_sdk_in_new_and_resumed_conversation(tmp_path: Path) -> None:

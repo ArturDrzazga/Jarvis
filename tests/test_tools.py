@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from jarvis.inbox import InboxStore, parse_run_target, parse_task_draft
+from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.tools import TOOL_NAMES, build_tools
 
@@ -25,7 +26,8 @@ def inbox(tmp_path: Path) -> InboxStore:
 
 
 def call(store: TaskStore, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    tools = {t.name: t for t in build_tools(store, InboxStore(store.active_dir.parents[1]))}
+    vault = store.active_dir.parents[1]
+    tools = {t.name: t for t in build_tools(store, InboxStore(vault), ProfileReader(vault))}
     return asyncio.run(tools[name].handler(args))
 
 
@@ -35,13 +37,15 @@ def text(result: dict[str, Any]) -> str:
 
 def test_tool_names() -> None:
     unused = Path("unused")
-    assert tuple(t.name for t in build_tools(TaskStore(unused), InboxStore(unused))) == TOOL_NAMES
+    tools = build_tools(TaskStore(unused), InboxStore(unused), ProfileReader(unused))
+    assert tuple(t.name for t in tools) == TOOL_NAMES
     assert TOOL_NAMES == (
         "propose_task",
         "propose_run",
         "create_task",
         "list_tasks",
         "show_task",
+        "read_profile",
     )
 
 
@@ -203,3 +207,33 @@ def test_show_task_missing(store: TaskStore, task_id: str) -> None:
     result = call(store, "show_task", {"task_id": task_id})
     assert result["is_error"] is True
     assert text(result) == f"Nie ma zadania {task_id}."
+
+
+def test_read_profile(store: TaskStore, tmp_path: Path) -> None:
+    folder = tmp_path / "10 Profil"
+    folder.mkdir()
+    (folder / "O mnie.md").write_text("Lubię góry.", encoding="utf-8")
+    result = call(store, "read_profile", {})
+    assert "is_error" not in result
+    assert text(result) == "### O mnie.md\n\nLubię góry."
+
+
+def test_read_profile_without_notes(store: TaskStore, tmp_path: Path) -> None:
+    result = call(store, "read_profile", {})
+    assert "is_error" not in result
+    assert "Profil jest pusty" in text(result)
+    assert not (tmp_path / "10 Profil").exists()
+
+
+def test_no_tool_writes_to_profile(store: TaskStore, tmp_path: Path) -> None:
+    folder = tmp_path / "10 Profil"
+    folder.mkdir()
+    note = folder / "Preferencje.md"
+    note.write_text("Mów krótko.", encoding="utf-8")
+    before = note.stat().st_mtime_ns
+    args = {"title": "../../10 Profil/X", "goal": "g", "criteria": "c", "task_id": "T-0001"}
+    for name in ("create_task", *TOOL_NAMES):
+        assert "is_error" not in call(store, name, args)
+    assert list(folder.rglob("*")) == [note]
+    assert note.read_text(encoding="utf-8") == "Mów krótko."
+    assert note.stat().st_mtime_ns == before
