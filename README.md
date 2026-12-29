@@ -133,6 +133,11 @@ gałęzi `FRIDAY_BRANCH`. Naraz działa jedno zadanie. Wznowienie po limicie dop
 niezacommitowane zmiany, bo to przerwana praca Fridaya. Jeśli w trakcie zadania zmieni się
 `.gitignore`, zadanie dostaje status `blocked` i nie ma commita.
 
+Zadanie `blocked` ma powód w sekcji „Log wykonania” (`jarvis task show`). `jarvis task unblock`
+zmienia je na `todo`, a następne `jarvis run` zaczyna od nowa. Najpierw zacommituj albo odłóż
+zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unblock`: samo
+`jarvis run` wznawia przerwaną sesję. Zatrzymanie usługi w trakcie zadania też daje `blocked`.
+
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
 (szczegóły w [`docs/task-format.md`](docs/task-format.md)).
 
@@ -203,9 +208,9 @@ Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
 
 - Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
 - Jarvis ma dostęp tylko do wyszukiwania w internecie i własnych narzędzi do zadań.
-- Friday może czytać i edytować pliki w swoim katalogu roboczym oraz uruchamiać testy i
-  `ruff`. Nie może robić `git push`, przepisywać historii ani zmieniać gałęzi. Commit robi kod
-  Jarvisa dopiero po zatwierdzeniu przez recenzenta.
+- Friday edytuje pliki tylko w swoim katalogu roboczym (Edit i Write poza nim są odrzucane) oraz
+  uruchamia testy i `ruff`. Nie może robić `git push`, przepisywać historii ani zmieniać gałęzi.
+  Commit robi kod Jarvisa dopiero po zatwierdzeniu przez recenzenta.
 - Recenzent ma dostęp tylko do odczytu (plus testy i `ruff`).
 
 ## Testy
@@ -227,4 +232,5 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/agent-sdk-notes.md`](docs/agent-sdk-notes.md): notatki o Claude Agent SDK
 - [`docs/voice-benchmark.md`](docs/voice-benchmark.md): pomiary głosu i rekomendowany model
 - [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
+- [`docs/live-test-2-5.md`](docs/live-test-2-5.md): test na żywo rozmowy, wymowy i `jarvis run`
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia

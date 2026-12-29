@@ -10,7 +10,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+import uvicorn
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
 from fastapi.testclient import TestClient
 
@@ -18,7 +20,7 @@ from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import Settings, load_settings
 from jarvis.engine import Reply
-from jarvis.friday import FridayRunner
+from jarvis.friday import FridayRunner, RunResult
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -400,7 +402,54 @@ def test_serve_runs_uvicorn_on_configured_host(
     monkeypatch.setattr(api, "ensure_port_free", lambda *args: None)  # port może być zajęty
     monkeypatch.setattr(api.uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
     api.serve()
-    assert calls == [{"host": "127.0.0.1", "port": 8765}]
+    assert calls == [
+        {
+            "host": "127.0.0.1",
+            "port": 8765,
+            "timeout_graceful_shutdown": api.SHUTDOWN_TIMEOUT_S,
+        }
+    ]
+
+
+def test_shutdown_timeout_cancels_running_task(tmp_path: Path) -> None:
+    """Prawdziwy uvicorn z podłączonym klientem `run`: zatrzymanie anuluje pracę runnera."""
+    events: list[str] = []
+
+    class EndlessRunner:
+        async def run(self, task_id: str) -> RunResult:
+            events.append("start")
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                events.append("cancelled")
+                raise
+            raise AssertionError("praca nie powinna się skończyć")
+
+    app = create_app(
+        FakeEngine(), EndlessRunner(), TaskStore(tmp_path / "vault"), UsageLog(tmp_path), TOKEN
+    )
+    config = uvicorn.Config(
+        app, host="127.0.0.1", port=0, log_config=None, timeout_graceful_shutdown=1
+    )
+
+    async def scenario() -> None:
+        server = uvicorn.Server(config)
+        serving = asyncio.create_task(server.serve())
+        async with asyncio.timeout(15):
+            while not server.started:
+                await asyncio.sleep(0.01)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            async with httpx.AsyncClient(headers=AUTH) as client:
+                url = f"http://127.0.0.1:{port}/tasks/T-0001/run"
+                request = asyncio.create_task(client.post(url, timeout=15))
+                while not events:
+                    await asyncio.sleep(0.01)
+                server.should_exit = True
+                await serving
+                await asyncio.gather(request, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert events == ["start", "cancelled"]
 
 
 def test_serve_warns_about_api_key_helper_but_starts(

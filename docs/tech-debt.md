@@ -1,6 +1,6 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1 i 2. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+Uwagi niekrytyczne z przeglądów faz 1, 2 i 2.5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
 a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
@@ -109,3 +109,19 @@ zadaniu:
 - `download_models.py` nie sprawdza sumy kontrolnej, a `ruff format --check` zgłasza ten plik.
 - `tests/test_download_models.py` używa ogólnej nazwy w `sys.modules`.
 - `tests/test_vad.py`: dolna granica 300 ms w teście `slow` jest luźna.
+
+# Faza 2.5: poprawki
+
+Uwagi niekrytyczne z przeglądu fazy 2.5 (zadanie 14.6). Krytycznych nie było. W tym samym
+zadaniu naprawiono zamykanie usługi: podłączony klient `jarvis run` blokował je bez końca,
+a teraz `serve` anuluje trwające żądania po 5 s.
+
+- **Friday i recenzent mogą czytać `.env` (`friday.py`, `review.py`).** `Read` i `Grep` nie mają
+  ograniczeń, a hook pilnuje tylko zapisu. Gdy `FRIDAY_WORKDIR` to repo Jarvisa (domyślnie),
+  wartości z `.env` mogą trafić do modelu. Warto zamknąć przed dodaniem tokenu Telegrama.
+- **Błąd zapisu notatki po udanym commicie (`friday.py`, `_commit`).** Gdy inny program zablokuje
+  plik notatki, zadanie dostaje `blocked` albo zostaje w `review`, choć commit już istnieje.
+  Po `unblock` Friday zrobi je drugi raz.
+- **Zapis w `.git/` (`toolguard.py`, `is_inside`).** Hook przepuszcza ścieżki w `.git/` katalogu
+  roboczego, np. `.git/hooks/pre-commit`, który uruchomi potem `git_commit`. Nie sprawdzono, czy
+  blokuje to samo Claude Code.

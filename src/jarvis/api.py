@@ -41,6 +41,10 @@ PORT_BUSY_TEXT = (
     "Jarvis prawdopodobnie już działa albo port zajmuje inny program."
 )
 
+# Tyle sekund po Ctrl+C mają trwające żądania; potem są anulowane, a zadanie Fridaya dostaje
+# `blocked`. Bez limitu otwarte połączenie `jarvis run` nie pozwala zamknąć usługi.
+SHUTDOWN_TIMEOUT_S = 5
+
 logger = logging.getLogger(__name__)
 
 
@@ -254,4 +258,9 @@ def serve() -> None:
         print(f"Ostrzeżenie: {warning}", file=sys.stderr)
     for task_id in TaskStore(settings.vault_dir).recover_abandoned():
         logger.warning("Zadanie %s przerwał restart usługi; status: blocked", task_id)
-    uvicorn.run(app, host=settings.host, port=settings.port)
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_S,
+    )
