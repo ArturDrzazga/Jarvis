@@ -16,6 +16,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
 from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import load_settings
+from jarvis.conversations import ConversationLog
 from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError, load_friday_prompt
 from jarvis.inbox import InboxStore
@@ -267,7 +268,14 @@ def test_second_run_waits_until_first_ends(make_runner, store, inbox, usage, tas
         yield result()
 
     app = create_app(
-        object(), make_runner(slow_query), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+        object(),
+        make_runner(slow_query),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
+        TOKEN,
     )
     responses = post_run(app, task_id, second)
 
@@ -311,7 +319,14 @@ def test_queued_task_is_refused_when_previous_left_changes(
         yield result(limited=True)
 
     app = create_app(
-        object(), make_runner(unfinished), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+        object(),
+        make_runner(unfinished),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
+        TOKEN,
     )
     responses = post_run(app, task_id, second)
 
@@ -331,6 +346,7 @@ def test_refused_run_releases_the_runner(make_runner, store, inbox, usage, repo,
         inbox,
         usage,
         EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
         TOKEN,
     )
     (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
@@ -392,7 +408,14 @@ def test_approved_run_respects_start_conditions(
 ) -> None:
     query = EditingQuery()
     app = create_app(
-        object(), make_runner(query), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+        object(),
+        make_runner(query),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
+        TOKEN,
     )
     inbox.create("run", task_id)
     (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
@@ -418,7 +441,14 @@ def test_run_proposal_is_approved_when_queued(make_runner, store, inbox, usage, 
         yield result()
 
     app = create_app(
-        object(), make_runner(slow_query), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+        object(),
+        make_runner(slow_query),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
+        TOKEN,
     )
     inbox.create("run", task_id)
     inbox.create("run", second)
@@ -448,6 +478,7 @@ def test_proposal_of_task_already_in_queue_stays_pending(
         inbox,
         usage,
         EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
         TOKEN,
     )
     inbox.create("run", task_id)
@@ -464,6 +495,7 @@ def test_simultaneous_approvals_create_one_task(make_runner, store, inbox, usage
         inbox,
         usage,
         EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
         TOKEN,
     )
     inbox.create("task", "# Tytuł\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy")

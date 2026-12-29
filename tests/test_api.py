@@ -20,10 +20,13 @@ from fastapi.testclient import TestClient
 from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import Settings, load_settings
+from jarvis.conversations import ConversationLog
 from jarvis.engine import Reply
 from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunResult
 from jarvis.inbox import InboxStore
+from jarvis.jsonl import read_jsonl
+from jarvis.secret_filter import HIDDEN
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
@@ -95,7 +98,16 @@ def client(
 ) -> Iterator[TestClient]:
     # `with`: jedna pętla zdarzeń na cały test, więc praca w tle trwa po odpowiedzi
     with TestClient(
-        create_app(engine, runner, store, inbox, usage, EventLog(usage.path.parent), TOKEN)
+        create_app(
+            engine,
+            runner,
+            store,
+            inbox,
+            usage,
+            EventLog(usage.path.parent),
+            ConversationLog(usage.path.parent),
+            TOKEN,
+        )
     ) as test_client:
         yield test_client
 
@@ -164,7 +176,16 @@ def test_empty_token_rejected_at_build(
     runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
 ) -> None:
     with pytest.raises(ValueError):
-        create_app(FakeEngine(), runner, store, inbox, usage, EventLog(usage.path.parent), "")
+        create_app(
+            FakeEngine(),
+            runner,
+            store,
+            inbox,
+            usage,
+            EventLog(usage.path.parent),
+            ConversationLog(usage.path.parent),
+            "",
+        )
 
 
 # --- /chat ---
@@ -188,7 +209,14 @@ def test_chat_passes_error_outcome(
     reply = Reply(session_id=None, text="Wyczerpałem limit.", outcome="rate_limit")
     client = TestClient(
         create_app(
-            FakeEngine(reply), runner, store, inbox, usage, EventLog(usage.path.parent), TOKEN
+            FakeEngine(reply),
+            runner,
+            store,
+            inbox,
+            usage,
+            EventLog(usage.path.parent),
+            ConversationLog(usage.path.parent),
+            TOKEN,
         )
     )
     body = client.post("/chat", json={"message": "x"}, headers=AUTH).json()
@@ -201,6 +229,39 @@ def test_chat_invalid_body_is_422(
 ) -> None:
     assert client.post("/chat", json=payload, headers=AUTH).status_code == 422
     assert engine.calls == []
+
+
+@pytest.mark.parametrize(
+    ("body", "source"),
+    [({}, "cli"), ({"source": "voice"}, "voice"), ({"source": "telegram"}, "telegram")],
+)
+def test_chat_turn_is_recorded(
+    client: TestClient, usage: UsageLog, body: dict[str, str], source: str
+) -> None:
+    client.post("/chat", json={"message": "Cześć", **body}, headers=AUTH)
+    [path] = (usage.path.parent / "conversations").iterdir()
+    [entry] = read_jsonl(path)
+    del entry["time"]
+    assert entry == {
+        "source": source,
+        "session_id": "sesja-1",
+        "question": "Cześć",
+        "answer": "Dzień dobry.",
+        "outcome": "ok",
+    }
+
+
+def test_chat_unknown_source_is_422(client: TestClient, engine: FakeEngine) -> None:
+    body = {"message": "Cześć", "source": "inne"}
+    assert client.post("/chat", json=body, headers=AUTH).status_code == 422
+    assert engine.calls == []
+
+
+def test_chat_answers_when_turn_cannot_be_saved(client: TestClient, usage: UsageLog) -> None:
+    usage.path.parent.mkdir()
+    (usage.path.parent / "conversations").write_text("plik zamiast katalogu", encoding="utf-8")
+    response = client.post("/chat", json={"message": "Cześć"}, headers=AUTH)
+    assert response.json()["text"] == "Dzień dobry."
 
 
 # --- /tasks ---
@@ -705,6 +766,7 @@ def test_shutdown_cancels_running_task(tmp_path: Path) -> None:
         InboxStore(tmp_path / "vault"),
         UsageLog(tmp_path),
         EventLog(tmp_path),
+        ConversationLog(tmp_path),
         TOKEN,
     )
     config = uvicorn.Config(
@@ -793,3 +855,31 @@ def test_free_port_is_accepted() -> None:
     with socket.create_server(("127.0.0.1", 0)) as taken:
         port = taken.getsockname()[1]
     api.ensure_port_free("127.0.0.1", port)
+
+
+def test_build_app_hides_env_values_in_conversations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = replace(_settings(tmp_path, TOKEN), secret_values=frozenset({"kotek"}))
+    monkeypatch.setattr(api, "ConversationEngine", lambda *args, **kwargs: FakeEngine())
+    client = TestClient(build_app(settings))
+    client.post("/chat", json={"message": "to kotek"}, headers=AUTH)
+    [path] = (settings.log_dir / "conversations").iterdir()
+    [entry] = read_jsonl(path)
+    assert entry["question"] == f"to {HIDDEN}"
+
+
+def test_serve_removes_old_conversations(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    settings = _settings(tmp_path, TOKEN)
+    folder = settings.log_dir / "conversations"
+    folder.mkdir(parents=True)
+    today = f"{datetime.now().date().isoformat()}.jsonl"
+    for name in ("2020-01-01.jsonl", today):
+        (folder / name).write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
+    monkeypatch.setattr(api, "load_settings", lambda: settings)
+    monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    monkeypatch.setattr(api, "ensure_port_free", lambda *args: None)
+    monkeypatch.setattr(api.uvicorn, "run", lambda app, **kwargs: None)
+    api.serve()
+    assert [path.name for path in folder.iterdir()] == [today]

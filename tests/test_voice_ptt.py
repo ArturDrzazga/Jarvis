@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -545,6 +546,7 @@ def test_voice_command_full_flow(install, requests) -> None:
     result = CliRunner().invoke(cli.app, ["voice"])
     assert result.exit_code == 0, result.output
     assert [r.url.path for r in requests] == ["/health", "/chat"]
+    assert json.loads(requests[1].content)["source"] == "voice"
     assert ("speak", "Dzień dobry.") in flow.events
     assert "Jarvis: Dzień dobry." in result.output
 

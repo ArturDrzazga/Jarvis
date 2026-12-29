@@ -238,6 +238,7 @@ def voice(
     from jarvis.voice.wake import WakeWordError
 
     client = make_client()
+    client.source = "voice"
     try:
         client.health()
         if wake:
@@ -301,6 +302,7 @@ def telegram() -> None:
     from jarvis.telegram_inbox import InboxPanel
 
     client = make_client()
+    client.source = "telegram"
     try:
         settings = load_settings()
         if not settings.telegram_bot_token or settings.telegram_allowed_user_id is None:

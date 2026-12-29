@@ -82,7 +82,7 @@ cp .env.example .env
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
 | `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
-| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań) | `./logs` |
+| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań), `conversations/` (zapis rozmów z 35 dni) | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |

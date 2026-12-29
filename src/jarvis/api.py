@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from jarvis.config import ConfigError, Settings, load_settings
+from jarvis.conversations import ConversationLog, Source
 from jarvis.engine import ConversationEngine, Reply
 from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError
@@ -34,6 +35,7 @@ from jarvis.inbox import (
 from jarvis.log import setup_logging
 from jarvis.review import Reviewer
 from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
+from jarvis.secret_filter import SecretFilter
 from jarvis.tasks import (
     STATUSES,
     InvalidTransitionError,
@@ -73,10 +75,11 @@ class ChatEngine(Protocol):
 
 
 class ChatRequest(BaseModel):
-    """Wiadomość użytkownika; `session_id` kontynuuje rozmowę."""
+    """Wiadomość użytkownika; `session_id` kontynuuje rozmowę, `source` trafia do jej zapisu."""
 
     message: str = Field(min_length=1)
     session_id: str | None = None
+    source: Source = "cli"
 
 
 class ChatResponse(BaseModel):
@@ -94,6 +97,7 @@ def create_app(
     inbox: InboxStore,
     usage: UsageLog,
     events: EventLog,
+    conversations: ConversationLog,
     token: str,
 ) -> FastAPI:
     """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
@@ -116,7 +120,9 @@ def create_app(
         """Sprawdzenie, czy usługa działa (bez tokenu)."""
         return {"status": "ok"}
 
-    app.include_router(_protected_router(engine, queue, store, inbox, usage, events, token))
+    app.include_router(
+        _protected_router(engine, queue, store, inbox, usage, events, conversations, token)
+    )
     return app
 
 
@@ -127,6 +133,7 @@ def _protected_router(
     inbox: InboxStore,
     usage: UsageLog,
     events: EventLog,
+    conversations: ConversationLog,
     token: str,
 ) -> APIRouter:
     """Endpointy wymagające tokenu."""
@@ -145,6 +152,9 @@ def _protected_router(
     async def chat(request: ChatRequest) -> ChatResponse:
         """Jedna tura rozmowy z Jarvisem."""
         reply = await engine.chat(request.message, request.session_id)
+        conversations.record(
+            request.source, request.message, reply.text, reply.outcome, reply.session_id
+        )
         return ChatResponse(session_id=reply.session_id, text=reply.text, outcome=reply.outcome)
 
     @router.get("/tasks")
@@ -360,7 +370,10 @@ def build_app(settings: Settings) -> FastAPI:
         branch=settings.friday_branch,
     )
     events = EventLog(settings.log_dir)
-    return create_app(engine, runner, store, inbox, usage, events, settings.local_token)
+    conversations = ConversationLog(settings.log_dir, SecretFilter(settings.secret_values))
+    return create_app(
+        engine, runner, store, inbox, usage, events, conversations, settings.local_token
+    )
 
 
 def ensure_port_free(host: str, port: int) -> None:
@@ -377,7 +390,7 @@ def ensure_port_free(host: str, port: int) -> None:
 
 
 def serve() -> None:
-    """Start usługi (`jarvis serve`): strażnik, konfiguracja, logi, porzucone zadania, uvicorn.
+    """Start usługi (`jarvis serve`): strażnik, konfiguracja, logi, porządki, uvicorn.
 
     Port jest sprawdzany przed odzyskiwaniem zadań, żeby druga, omyłkowo uruchomiona usługa nie
     zablokowała zadania, nad którym pracuje pierwsza.
@@ -397,6 +410,8 @@ def serve() -> None:
     for task_id in store.recover_abandoned():
         logger.warning("Zadanie %s przerwał restart usługi; status: blocked", task_id)
         events.record_run(store, task_id, OUTCOME_INTERRUPTED, RESTART_TEXT)
+    if removed := ConversationLog(settings.log_dir).remove_old():
+        logger.info("Usunięto stare zapisy rozmów: %s", ", ".join(removed))
     uvicorn.run(
         app,
         host=settings.host,

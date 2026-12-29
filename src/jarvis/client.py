@@ -22,7 +22,12 @@ class TransientError(ClientError):
 
 
 class JarvisClient:
-    """Wywołania endpointów usługi Jarvisa."""
+    """Wywołania endpointów usługi Jarvisa.
+
+    `source` mówi usłudze, skąd jest rozmowa: `cli`, `voice` albo `telegram`.
+    """
+
+    source = "cli"
 
     def __init__(self, base_url: str, token: str, transport: httpx.BaseTransport | None = None):
         self._http = httpx.Client(
@@ -42,7 +47,7 @@ class JarvisClient:
 
     def chat(self, message: str, session_id: str | None = None) -> dict[str, Any]:
         """Jedna tura rozmowy: `{session_id, text, outcome}`."""
-        body = {"message": message, "session_id": session_id}
+        body = {"message": message, "session_id": session_id, "source": self.source}
         return self._request("POST", "/chat", json=body, timeout=CHAT_TIMEOUT)
 
     def list_tasks(self, status: str | None = None) -> list[dict[str, Any]]:

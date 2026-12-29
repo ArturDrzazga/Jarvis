@@ -1,4 +1,4 @@
-"""Ukrywanie sekretów w tekstach, które opuszczają komputer (np. przez Telegram)."""
+"""Ukrywanie sekretów w tekstach, które wychodzą do Telegrama lub trafiają do zapisu rozmów."""
 
 from __future__ import annotations
 

@@ -791,6 +791,7 @@ def test_command_starts_bot(install, tmp_path: Path) -> None:
     [(token, user_id, chat, idle, voice, inbox, notifier, secrets)] = started
     assert (token, user_id) == (TOKEN, OWNER)
     assert chat.__func__ is JarvisClient.chat
+    assert chat.__self__.source == "telegram"
     assert isinstance(idle, SessionIdle)
     assert voice.synthesize is None
     assert isinstance(inbox, InboxPanel)
