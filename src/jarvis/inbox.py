@@ -250,8 +250,10 @@ class InboxStore:
                     f"Propozycja {proposal_id} ma już decyzję: '{proposal.status}'."
                 )
             decided = replace(proposal, status=status, decided=self._now())
-            _write(self.archive_dir / path.name, decided)
-            path.unlink(missing_ok=True)
+            target = self.archive_dir / path.name
+            _write(target, decided)
+            if path.parent != target.parent:  # oczekująca mogła już leżeć w archiwum
+                _remove_original(path)
         return decided
 
     def _now(self) -> datetime:
@@ -286,6 +288,14 @@ class InboxStore:
         if number > 9999:
             raise ValueError("Wyczerpano identyfikatory propozycji (P-9999).")
         return f"P-{number:04d}"
+
+
+def _remove_original(path: Path) -> None:
+    """Usuń notatkę po zapisie w archiwum; błąd nie cofa decyzji, bo archiwum ma pierwszeństwo."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        logger.warning("Nie usunięto notatki propozycji %s: %s", path.name, error)
 
 
 def _read_checked(path: Path) -> Proposal:

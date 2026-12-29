@@ -18,6 +18,7 @@ from jarvis.report_base import (
     AGENTS_HEADING,
     CONVERSATIONS_HEADING,
     DAILY_DIR,
+    DAILY_TITLE,
     HEADING,
     REPORTS_DIR,
     ReportModel,
@@ -99,7 +100,7 @@ class DailyReporter:
         ]
         if not turns and _has_conversations(path):
             raise ReportRefusedError(KEPT_TEXT.format(day=day))
-        parts = [f"# Raport dzienny {day.isoformat()}"]
+        parts = [DAILY_TITLE.format(day=day)]
         if turns:
             parts += [CONVERSATIONS_HEADING, await self._summarize(day, turns)]
         parts += [AGENTS_HEADING, self._agents(day)]

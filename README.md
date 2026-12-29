@@ -13,7 +13,7 @@ klienci (CLI, głos, Telegram)
         │  HTTP, tylko 127.0.0.1, token w nagłówku
         ▼
 usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
-        │                ──► TaskStore (notatki w vaulcie)
+        │                ──► vault: zadania, Inbox, raporty
         └──► runner Fridaya (Agent SDK, katalog roboczy repo) ──► recenzent
 ```
 
@@ -154,6 +154,26 @@ zmienia je na `todo`, a następne `jarvis run` zaczyna od nowa. Najpierw zacommi
 zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unblock`: samo
 `jarvis run` wznawia przerwaną sesję. Zatrzymanie usługi w trakcie zadania też daje `blocked`.
 
+Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
+(szczegóły w [`docs/task-format.md`](docs/task-format.md)).
+
+## Inbox
+
+Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje propozycję w
+`<vault>/00 Inbox/P-NNNN.md`. Decyzję podejmujesz przyciskiem w Telegramie (`jarvis telegram`).
+
+| Propozycja | Po zatwierdzeniu |
+|---|---|
+| nowe zadanie (`task`) | powstaje zadanie `todo` |
+| uruchomienie zadania (`run`) | Friday zaczyna pracę albo zadanie czeka w kolejce, na tych samych warunkach co `jarvis run` |
+| inna sprawa (`other`) | zapisywana jest tylko decyzja |
+
+Decyzja jest ostateczna, a plik trafia do `00 Inbox/Archiwum/`. Jeśli zatwierdzenia nie da się wykonać
+(np. repo Fridaya ma niezacommitowane zmiany), propozycja dalej czeka. Format pliku:
+[`docs/inbox-format.md`](docs/inbox-format.md).
+
+## Raporty
+
 Usługa sama robi raport dzienny o `JARVIS_DAILY_REPORT_TIME` i miesięczny pierwszego dnia miesiąca
 (za poprzedni). Raport dzienny zastępuje wtedy ten zrobiony wcześniej ręcznie. Jeśli usługa była
 wyłączona, po starcie nadrabia tylko ostatni zaległy raport, a starsze zrobisz komendą z `--date`.
@@ -173,11 +193,9 @@ go. Ponowna komenda zastępuje raport.
 
 **Stare raporty dzienne są usuwane bez pytania.** Po każdym raporcie dziennym w `Dzienne/` zostaje
 30 najnowszych. Najpierw powstaje raport miesięczny, który je ujmuje; jeśli się nie uda, nic
-z tego miesiąca nie znika. Usuwane są tylko pliki o nazwie `YYYY-MM-DD.md`, także z Twoimi
-dopiskami. Raporty miesięczne zostają na zawsze.
-
-Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
-(szczegóły w [`docs/task-format.md`](docs/task-format.md)).
+z tego miesiąca nie znika. Usuwane są tylko pliki o nazwie `YYYY-MM-DD.md`. Twoje dopiski w sekcji
+„Rozmowy” trafiają do źródeł raportu miesięcznego, a raport z dopiskami w innym miejscu nie jest
+usuwany (wpis w `jarvis.log`). Raporty miesięczne zostają na zawsze.
 
 ## Głos
 
@@ -246,7 +264,8 @@ Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
 ## Telegram
 
 Bot to osobny proces. Łączy się z Telegramem tylko wychodząco (long polling), bez otwierania
-portów. Wymaga `TELEGRAM_BOT_TOKEN` i `TELEGRAM_ALLOWED_USER_ID` w `.env`.
+portów. Wymaga `TELEGRAM_BOT_TOKEN` i `TELEGRAM_ALLOWED_USER_ID` w `.env`. Jak utworzyć bota,
+odczytać swoje ID i sprawdzić całość: [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md).
 
 ```bash
 uv run jarvis telegram                                        # działa do Ctrl+C
@@ -304,10 +323,12 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 ## Dokumentacja
 
 - [`docs/task-format.md`](docs/task-format.md): format notatki zadania i przejścia statusów
+- [`docs/inbox-format.md`](docs/inbox-format.md): format propozycji i skutki zatwierdzenia
 - [`docs/agent-sdk-notes.md`](docs/agent-sdk-notes.md): notatki o Claude Agent SDK
 - [`docs/voice-benchmark.md`](docs/voice-benchmark.md): pomiary głosu i rekomendowany model
 - [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
 - [`docs/live-test-2-5.md`](docs/live-test-2-5.md): test na żywo rozmowy, wymowy i `jarvis run`
 - [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
+- [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md): test ręczny bota, Inboxu i raportów
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia

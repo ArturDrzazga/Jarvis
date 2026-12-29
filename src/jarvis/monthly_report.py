@@ -21,6 +21,7 @@ from jarvis.report_base import (
     ReportError,
     ReportModel,
     ReportRefusedError,
+    has_only_generated_parts,
     section,
     write_report,
 )
@@ -88,16 +89,20 @@ class MonthlyReporter:
         """Zostaw `DAILY_KEPT` najnowszych raportów dziennych; zwróć nazwy usuniętych.
 
         Dzień znika dopiero, gdy ujmuje go raport miesięczny; w razie potrzeby najpierw on
-        powstaje, a gdy się nie uda, dni tego miesiąca zostają. `keep` nie jest usuwany.
+        powstaje, a gdy się nie uda, dni tego miesiąca zostają. Raport z dopiskami poza sekcją
+        „Rozmowy” też zostaje, bo miesięczny ich nie ujmuje. `keep` nie jest usuwany.
         """
         async with self._lock:
             reports = self._daily_reports()
             old = [day for day in sorted(reports)[:-DAILY_KEPT] if reports[day] != keep]
+            old = [day for day in old if _is_removable(reports[day], day)]
             removed: list[str] = []
             for month, days in groupby(old, key=_month):
                 expired = list(days)
                 if await self._ensure_covered(month, expired):
-                    removed += [reports[day].name for day in expired if _remove(reports[day])]
+                    # Drugi raz: dopisek mógł powstać, gdy model pisał miesięczny.
+                    ready = [day for day in expired if _is_removable(reports[day], day)]
+                    removed += [reports[day].name for day in ready if _remove(reports[day])]
             if removed:
                 logger.info("Usunięto stare raporty dzienne: %s", ", ".join(removed))
             return removed
@@ -206,6 +211,17 @@ def _file_day(path: Path) -> date | None:
         return date.fromisoformat(match[1])
     except ValueError:
         return None
+
+
+def _is_removable(path: Path, day: date) -> bool:
+    """Czy raport dzienny nie ma dopisków, które przepadłyby po usunięciu."""
+    try:
+        if has_only_generated_parts(path, day):
+            return True
+        logger.warning("Raport dzienny %s ma własne dopiski, więc zostaje.", path.name)
+    except OSError as error:
+        logger.warning("Nie odczytano raportu dziennego %s: %s", path.name, error)
+    return False
 
 
 def _remove(path: Path) -> bool:

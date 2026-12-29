@@ -237,6 +237,36 @@ def test_archive_wins_after_interrupted_move(store: InboxStore, tmp_path: Path) 
         store.reject("P-0001")
 
 
+@pytest.mark.parametrize(("action", "status"), [("approve", "approved"), ("reject", "rejected")])
+def test_decision_keeps_pending_note_moved_to_archive_by_hand(
+    store: InboxStore, tmp_path: Path, action: str, status: str
+) -> None:
+    store.create("other", "Treść")
+    archive(tmp_path).mkdir()
+    (inbox(tmp_path) / "P-0001.md").rename(archive(tmp_path) / "P-0001.md")
+
+    decided = getattr(store, action)("P-0001")
+
+    assert decided.status == status
+    assert store.get("P-0001") == decided
+    assert store.create("other", "Nowa").id == "P-0002"
+
+
+def test_locked_original_does_not_undo_decision(
+    store: InboxStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.create("other", "Treść")
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("plik zajęty")
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    decided = store.approve("P-0001")
+
+    assert store.get("P-0001") == decided
+    assert store.list("pending") == []
+
+
 def test_decision_keeps_extra_fields(store: InboxStore, tmp_path: Path) -> None:
     store.create("task", "Treść.")
     path = inbox(tmp_path) / "P-0001.md"

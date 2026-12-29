@@ -344,6 +344,46 @@ def test_day_changed_while_model_writes_is_kept(setup: Setup) -> None:
     assert "Decyzja: nowa 2026-11-01" in setup.prompts[-1]
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Wywołania modelu: 77\n", "Wywołania modelu: 77\n\n## Moje notatki\n\n- ważne\n"),
+        ("Wywołania modelu: 77\n", "Wywołania modelu: 77 (ważne)\n"),
+        ("## Rozmowy\n", "## Rozmowy \n"),
+        ("## Rozmowy\n", "ważne\n\n## Rozmowy\n"),
+        ("## Agenci\n", "## Agenci i inne\n"),
+        ("# Raport dzienny", "ważne\n# Raport dzienny"),
+    ],
+)
+def test_daily_report_with_own_notes_is_kept(setup: Setup, old: str, new: str) -> None:
+    setup.add_daily(span("2026-11-01", 32))
+    path = setup.daily_dir / "2026-11-01.md"
+    text = path.read_text(encoding="utf-8").replace(old, new)
+    path.write_text(text, encoding="utf-8")
+    assert setup.rotate() == ["2026-11-02.md"]
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_note_added_while_model_writes_is_kept(setup: Setup) -> None:
+    setup.add_daily(span("2026-11-01", 31))
+    path = setup.daily_dir / "2026-11-01.md"
+    text = path.read_text(encoding="utf-8") + "\n- dopisek\n"
+    setup.on_query = lambda: path.write_text(text, encoding="utf-8") and None
+    assert setup.rotate() == []
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_generated_daily_report_is_removable(setup: Setup) -> None:
+    setup.now = datetime(2026, 11, 1, 21, 0)
+    setup.conversations.record("cli", "Pytanie", "Odpowiedź", "ok", None)
+    setup.replies = ["- **Decyzja:** prawdziwy raport."]
+    asyncio.run(setup.reporter.generate())
+    setup.now = NOW
+    setup.replies = [BODY]
+    setup.add_daily(span("2026-11-02", 30))
+    assert setup.rotate() == ["2026-11-01.md"]
+
+
 def test_daily_report_rotates_old_ones(setup: Setup) -> None:
     setup.add_daily(span("2026-11-29", 30))  # do 28.12
     path = asyncio.run(setup.reporter.generate())
@@ -359,9 +399,10 @@ def test_new_report_for_old_day_is_not_removed_at_once(setup: Setup) -> None:
     assert len(setup.days()) == 31
 
 
-def test_daily_report_survives_failed_rotation(setup: Setup) -> None:
+@pytest.mark.parametrize("error", [ClaudeSDKError("limit"), Exception("inny błąd SDK")])
+def test_daily_report_survives_failed_rotation(setup: Setup, error: Exception) -> None:
     setup.add_daily(span("2026-11-29", 30))
-    setup.replies = [ClaudeSDKError("limit")]
+    setup.replies = [error]
     assert asyncio.run(setup.reporter.generate()).is_file()
     assert len(setup.days()) == 31
 

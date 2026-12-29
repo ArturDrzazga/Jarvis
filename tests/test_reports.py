@@ -182,7 +182,11 @@ def test_headings_in_summary_do_not_split_sections(setup: Setup) -> None:
 
 @pytest.mark.parametrize(
     ("model", "outcome"),
-    [(FakeModel(error=ClaudeSDKError("brak sieci")), "model_error"), (FakeModel(" "), "ok")],
+    [
+        (FakeModel(error=ClaudeSDKError("brak sieci")), "model_error"),
+        (FakeModel(error=Exception("inny błąd SDK")), "model_error"),
+        (FakeModel(" "), "ok"),
+    ],
 )
 def test_model_failure_keeps_previous_report(setup: Setup, model: FakeModel, outcome: str) -> None:
     setup.talk()

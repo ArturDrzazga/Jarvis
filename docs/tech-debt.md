@@ -1,6 +1,6 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1, 2 i 2.5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5 i 3. Punkty z ✅ są naprawione (w nawiasie numer zadania),
 a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
@@ -143,3 +143,29 @@ kolejki.
 - **Filtr sekretów (`secret_filter.py`).** Działa na wzorcach i znanych wartościach, więc nie
   rozpozna sekretu opisanego słowami, zakodowanego (np. base64) ani rozbitego na części. Może też
   ukryć zwykły tekst, np. przykład `NAZWA=wartość` w odpowiedzi o konfiguracji.
+
+Z przeglądu fazy 3 (zadanie 18.5). Uwagi krytyczne naprawiono w tym samym zadaniu:
+
+- Decyzja o propozycji `pending` przeniesionej ręcznie do `Archiwum/` kasowała jej plik. To samo
+  dotyczyło zadania kończonego w archiwum.
+- Rotacja usuwała raport dzienny z dopiskami poza sekcją „Rozmowy”, których raport miesięczny nie
+  ujmował. Teraz taki plik zostaje.
+
+Przy okazji: zajęty plik propozycji nie blokuje już zatwierdzonego uruchomienia, a nietypowy wyjątek
+SDK w raporcie miesięcznym nie psuje gotowego raportu dziennego.
+
+Do zrobienia:
+
+- **Wznowienie po limicie z kolejki** (pierwszy punkt tej sekcji) potwierdzono w próbie: commit
+  drugiego zadania zawierał zmiany odrzucone w pierwszym. Pomysł: zapamiętać przy limicie, czy drzewo
+  było czyste, i wtedy wymagać tego przy wznowieniu.
+- **Niepełna odpowiedź modelu (`monthly_report.py`).** Gdy model zwróci tylko część z czterech sekcji,
+  pozostałe dostają „Brak.”, a dni liczą się jako ujęte i mogą zostać usunięte. Tak samo skrócona
+  wersja z jedną sekcją zastąpi pełną.
+- **Trwały błąd raportu dziennego wstrzymuje miesięczny (`report_schedule.py`).** Oba mają wspólne
+  ponawianie co 30 minut.
+- **Dni bez raportu przepadają po cichu (`report_schedule.py`).** Po dłuższej przerwie usługa
+  nadrabia tylko ostatni dzień, a zapis rozmów z pozostałych znika po 35 dniach. Przydałoby się
+  ostrzeżenie z listą takich dni.
+- **Zepsuta sesja w Telegramie (`telegram.py`).** Gdy wznowienie rozmowy stale kończy się błędem
+  modelu, pomaga dopiero `/nowa` albo przerwa z `JARVIS_SESSION_IDLE_MIN`.

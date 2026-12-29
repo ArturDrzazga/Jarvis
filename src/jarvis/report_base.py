@@ -6,9 +6,10 @@ import logging
 import os
 import re
 import time
+from datetime import date
 from pathlib import Path
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, query
+from claude_agent_sdk import ClaudeAgentOptions, query
 
 from jarvis.engine import OUTCOME_FAILURE, OUTCOME_OK, QueryFn, Turn
 from jarvis.secret_filter import SecretFilter
@@ -20,6 +21,8 @@ MONTHLY_DIR = "Miesięczne"
 CONVERSATIONS_HEADING = "## Rozmowy"
 AGENTS_HEADING = "## Agenci"
 COMPONENT = "report"
+DAILY_TITLE = "# Raport dzienny {day}"
+AGENTS_LINE = re.compile(r"- (?:Zadania zrobione|Zadania zablokowane|Wywołania modelu): \d+")
 HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+", re.MULTILINE)
 EMPTY_TEXT = "Model nie zwrócił treści raportu. Spróbuj ponownie."
 
@@ -63,10 +66,11 @@ class ReportModel:
             try:
                 async for item in self._query(prompt=self.clean(prompt), options=options):
                     turn.observe(item)
-            except (ClaudeSDKError, OSError) as error:
+                reply = turn.reply()
+            except Exception as error:  # SDK rzuca też zwykłe `Exception`, a brak wyniku to błąd
                 logger.warning("Błąd modelu w raporcie: %s: %s", type(error).__name__, error)
                 turn.observe_error(error)
-            reply = turn.reply()
+                reply = turn.reply()
             outcome = reply.outcome
         finally:
             duration_ms = round((time.perf_counter() - started) * 1000)
@@ -103,6 +107,22 @@ def section(path: Path, heading: str) -> str:
     if AGENTS_HEADING in lines:  # zawsze ostatnia sekcja
         lines = lines[: lines.index(AGENTS_HEADING)]
     return "\n".join(lines).strip()
+
+
+def has_only_generated_parts(path: Path, day: date) -> bool:
+    """Czy poza sekcją „Rozmowy” raport dzienny ma tylko to, co zapisuje kod (bez dopisków)."""
+    text = path.read_text("utf-8", errors="replace")
+    lines = [line for line in text.splitlines() if line.strip()]
+    if AGENTS_HEADING not in lines:
+        return False
+    agents = lines.index(AGENTS_HEADING)
+    before, after = lines[:agents], lines[agents + 1 :]
+    if before[:1] != [DAILY_TITLE.format(day=day)] or before[1:2] not in (
+        [],
+        [CONVERSATIONS_HEADING],
+    ):
+        return False
+    return all(AGENTS_LINE.fullmatch(line) for line in after)
 
 
 def write_report(path: Path, text: str) -> None:

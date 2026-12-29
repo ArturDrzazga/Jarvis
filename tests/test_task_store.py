@@ -283,6 +283,18 @@ def test_append_log_adds_entry_at_end(store: TaskStore, tmp_path: Path, clock: C
     assert read_task(active(tmp_path) / "T-0001.md") == changed
 
 
+def test_done_keeps_task_moved_to_archive_by_hand(store: TaskStore, tmp_path: Path) -> None:
+    task = store.create("Zadanie")
+    store.update_status(task.id, "in_progress")
+    store.update_status(task.id, "review")
+    archive(tmp_path).mkdir(parents=True, exist_ok=True)
+    (store.active_dir / "T-0001.md").rename(archive(tmp_path) / "T-0001.md")
+
+    done = store.update_status(task.id, "done")
+
+    assert store.get(task.id) == done
+
+
 def test_append_log_works_for_archived_task(store: TaskStore, tmp_path: Path) -> None:
     task = store.create("Zadanie")
     move_to(store, task.id, "in_progress", "review", "done")

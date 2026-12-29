@@ -131,7 +131,8 @@ class TaskStore:
         if new_status == "done":
             self.archive_dir.mkdir(parents=True, exist_ok=True)
             _write(self.archive_dir / path.name, changed)
-            path.unlink()
+            if path.parent != self.archive_dir:  # zadanie mogło już leżeć w archiwum
+                path.unlink()
         else:
             _write(path, changed)
         return changed
