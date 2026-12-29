@@ -12,16 +12,18 @@ from fastapi.testclient import TestClient
 
 from jarvis.api import TOKEN_HEADER, build_app
 from jarvis.config import load_settings
+from jarvis.inbox import PROPOSAL_STATUSES, PROPOSAL_TYPES, InboxStore, TaskDraft, format_task_draft
 from jarvis.tasks import STATUSES, TaskStore
 from jarvis.webapp import STATIC_DIR
 
 TOKEN = "sekretny-token"
 AUTH = {TOKEN_HEADER: TOKEN}
-SCRIPTS = ("app.js", "tasks.js")
+SCRIPTS = ("app.js", "tasks.js", "inbox.js")
 ASSETS = {
     "/app/": "text/html",
     "/app/app.js": "text/javascript",
     "/app/tasks.js": "text/javascript",
+    "/app/inbox.js": "text/javascript",
     "/app/style.css": "text/css",
     "/app/icon.svg": "image/svg+xml",
 }
@@ -167,3 +169,52 @@ def test_refused_run_explains_reason(client: TestClient, tmp_path: Path) -> None
     assert response.status_code == 409
     assert task_id in response.json()["detail"]
     assert store.get(task_id).status == "blocked"
+
+
+# --- widok Inboxu (same endpointy: też test_api.py) ---
+
+
+def test_inbox_view_names_every_type_and_decision() -> None:
+    script = _static("inbox.js")
+    types = re.search(r"const PROPOSAL_TYPES = \{(.*?)\}", script)
+    decisions = re.search(r"const DECISIONS = \{(.*?)\}", script)
+    assert types and decisions
+    assert set(re.findall(r"(\w+):", types[1])) == set(PROPOSAL_TYPES)
+    assert set(re.findall(r"(\w+):", decisions[1])) == set(PROPOSAL_STATUSES) - {"pending"}
+
+
+def test_decided_proposals_move_to_archive(client: TestClient, tmp_path: Path) -> None:
+    """Droga widoku: lista, ✅ i ❌, a potem ta sama lista z datami decyzji."""
+    inbox = InboxStore(tmp_path / "vault")
+    draft = TaskDraft("<b>Tytuł</b>", goal="Cel.", criteria="- testy")
+    approved = inbox.create("task", format_task_draft(draft)).id
+    rejected = inbox.create("other", "Druga").id
+    waiting = inbox.create("other", "Trzecia").id
+    listed = client.get("/inbox", headers=AUTH).json()
+    assert [(item["status"], item["decided"]) for item in listed] == [("pending", None)] * 3
+    assert listed[0]["content"].startswith("# <b>Tytuł</b>\n")
+
+    reply = client.post(f"/inbox/{approved}/approve", headers=AUTH).json()
+    assert (reply["task"]["title"], reply["run"]) == ("<b>Tytuł</b>", None)
+    assert client.post(f"/inbox/{rejected}/reject", headers=AUTH).status_code == 200
+
+    after = {item["id"]: item for item in client.get("/inbox", headers=AUTH).json()}
+    assert {key: item["status"] for key, item in after.items()} == {
+        approved: "approved",
+        rejected: "rejected",
+        waiting: "pending",
+    }
+    assert after[approved]["decided"] and after[rejected]["decided"]
+
+
+def test_refused_approval_explains_reason_and_keeps_proposal(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Widok pokazuje `detail`, a propozycja nadal czeka na decyzję."""
+    inbox = InboxStore(tmp_path / "vault")
+    proposal_id = inbox.create("run", "T-0099 — nie ma takiego zadania").id
+    response = client.post(f"/inbox/{proposal_id}/approve", headers=AUTH)
+    assert response.status_code == 404
+    assert "T-0099" in response.json()["detail"]
+    pending = client.get("/inbox", params={"status": "pending"}, headers=AUTH).json()
+    assert [item["id"] for item in pending] == [proposal_id]

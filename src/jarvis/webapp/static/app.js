@@ -1,4 +1,4 @@
-// Interfejs Jarvisa: token, przełączanie widoków i rozmowa. Zadania są w tasks.js.
+// Interfejs Jarvisa: token, przełączanie widoków i rozmowa. Zadania są w tasks.js, Inbox w inbox.js.
 "use strict";
 
 const TOKEN_HEADER = "X-Jarvis-Token";
@@ -74,9 +74,15 @@ function showLogin(problem) {
   byId("token").focus();
 }
 
+/** Pokaż błąd w `target`; zły token wraca do formularza. */
+function showError(target, error) {
+  if (error.status === 401) showLogin(BAD_TOKEN_TEXT);
+  else target.textContent = error.message;
+}
+
 // --- widoki ---
 
-/** Pokaż jeden widok (`login`, `chat`, `tasks`), a resztę ukryj. */
+/** Pokaż jeden widok (`login`, `chat`, `tasks`, `inbox`), a resztę ukryj. */
 function showView(name) {
   for (const view of document.querySelectorAll("main")) view.hidden = view.id !== name;
   byId("nav").hidden = name === "login";
@@ -91,6 +97,7 @@ function showView(name) {
     byId("message").focus();
   }
   if (name === "tasks") refreshTasks();
+  if (name === "inbox") refreshInbox();
 }
 
 // --- rozmowa ---

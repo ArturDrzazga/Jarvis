@@ -58,3 +58,20 @@ prawdziwego Fridaya, więc wybierz małe zadanie; zużywa to limit subskrypcji.
 | 22 | Po chwili „Odśwież” | Status „W toku”, w logu są nowe wpisy | |
 | 23 | Wróć do „Rozmowa” | Wcześniejsza rozmowa nadal jest widoczna | |
 | 24 | Zwęź okno do ok. 400 px i otwórz zadanie | Widać same szczegóły; „Wróć do listy” pokazuje listę | |
+
+## 5. Inbox
+
+Potrzebne są trzy propozycje. Poproś Jarvisa w rozmowie o zaproponowanie dwóch małych zadań
+i uruchomienia istniejącego zadania `todo`. Krok 30 uruchamia prawdziwego Fridaya, więc wybierz
+małe zadanie; zużywa to limit subskrypcji.
+
+| Nr | Krok | Oczekiwany wynik | OK? |
+|---:|---|---|---|
+| 25 | Kliknij „Inbox” | Propozycje od najstarszej, z całą treścią jako zwykły tekst i przyciskami ✅ / ❌; niżej „Archiwum decyzji” | |
+| 26 | „✅ Zatwierdź” przy nowym zadaniu | „P-…: zatwierdzona. Utworzono zadanie T-…”, propozycja przechodzi do archiwum | |
+| 27 | „❌ Odrzuć” przy drugim zadaniu | „P-…: odrzucona.”, propozycja jest pierwsza w archiwum | |
+| 28 | Kliknij pozycję w archiwum, potem „Odśwież” | Widać treść, typ, decyzję i jej datę; po odświeżeniu pozycja zostaje rozwinięta | |
+| 29 | Otwórz „Zadania” | Jest zadanie z kroku 26, nie ma zadania z kroku 27 | |
+| 30 | W „Inbox” zatwierdź uruchomienie zadania | „Friday zaczyna T-…” albo „czeka w kolejce”; przy odmowie powód, a propozycja nadal czeka | |
+| 31 | Odrzuć propozycję w Telegramie, a potem zatwierdź ją w niezmienionym widoku aplikacji | „…ma już decyzję…”, lista sama się odświeża | |
+| 32 | Zatrzymaj usługę (Ctrl+C) i naciśnij „Odśwież” | „Jarvis nie działa…”, lista zostaje na ekranie | |

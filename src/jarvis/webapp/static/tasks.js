@@ -1,5 +1,5 @@
 // Widok zadań: lista z filtrem, szczegóły z logiem, uruchamianie i odblokowanie.
-// Korzysta z `byId`, `callApi` i `showLogin` z app.js.
+// Korzysta z `byId`, `callApi` i `showError` z app.js.
 "use strict";
 
 const STATUS_LABELS = {
@@ -13,12 +13,6 @@ const PRIORITY_LABELS = { low: "niski", normal: "zwykły", high: "wysoki" };
 
 let openTaskId = null;
 let listRequest = 0; // odpowiedź na starsze żądanie nie nadpisuje nowszej listy
-
-/** Pokaż błąd w `target`; zły token wraca do formularza. */
-function showTaskError(target, error) {
-  if (error.status === 401) showLogin(BAD_TOKEN_TEXT);
-  else target.textContent = error.message;
-}
 
 // --- lista ---
 
@@ -36,7 +30,7 @@ async function loadTasks() {
       ? "Nie ma zadań o tym statusie."
       : "Nie ma jeszcze zadań. Poproś Jarvisa w rozmowie, żeby zaproponował pierwsze.";
   } catch (error) {
-    if (request === listRequest) showTaskError(byId("task-list-error"), error);
+    if (request === listRequest) showError(byId("task-list-error"), error);
   }
 }
 
@@ -93,7 +87,7 @@ async function openTask(taskId, notice = "") {
     const task = await callApi("GET", `/tasks/${encodeURIComponent(taskId)}`);
     if (openTaskId === taskId) renderTask(task);
   } catch (error) {
-    if (openTaskId === taskId) showTaskError(byId("task-error"), error);
+    if (openTaskId === taskId) showError(byId("task-error"), error);
   }
 }
 
@@ -164,7 +158,7 @@ async function taskAction(button, action, onDone) {
     onDone(taskId, await callApi("POST", `/tasks/${encodeURIComponent(taskId)}/${action}`));
   } catch (error) {
     // Komunikat zawsze z numerem: w trakcie żądania można otworzyć inne zadanie.
-    showTaskError(byId("task-error"), new ApiError(`${taskId}: ${error.message}`, error.status));
+    showError(byId("task-error"), new ApiError(`${taskId}: ${error.message}`, error.status));
   } finally {
     button.disabled = false;
   }

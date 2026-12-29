@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="style.css">
     <script src="app.js" defer></script>
     <script src="tasks.js" defer></script>
+    <script src="inbox.js" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -16,6 +17,7 @@
       <nav id="nav" class="nav" aria-label="Widoki" hidden>
         <button type="button" data-view="chat">Rozmowa</button>
         <button type="button" data-view="tasks">Zadania</button>
+        <button type="button" data-view="inbox">Inbox</button>
       </nav>
       <button id="new-chat" class="quiet-button" type="button" hidden>Nowa rozmowa</button>
     </header>
@@ -109,6 +111,29 @@
           <div id="task-sections"></div>
         </article>
       </section>
+    </main>
+
+    <main id="inbox" class="inbox" hidden>
+      <div class="column inbox-top">
+        <div class="inbox-tools">
+          <h2 id="inbox-heading" tabindex="-1">Do decyzji</h2>
+          <button id="inbox-refresh" class="quiet-button" type="button">Odśwież</button>
+        </div>
+        <p id="inbox-notice" class="notice" role="status"></p>
+        <p id="inbox-error" class="problem" role="alert"></p>
+        <p id="inbox-list-error" class="problem" role="alert"></p>
+      </div>
+      <div class="scroller">
+        <div class="column">
+          <p id="inbox-empty" class="muted" hidden>Żadna propozycja nie czeka na decyzję.</p>
+          <ul id="inbox-pending" class="proposals"></ul>
+          <section aria-labelledby="archive-heading">
+            <h2 id="archive-heading">Archiwum decyzji</h2>
+            <p id="archive-empty" class="muted" hidden>Nie ma jeszcze żadnych decyzji.</p>
+            <ul id="inbox-archive" class="archive"></ul>
+          </section>
+        </div>
+      </div>
     </main>
 
     <noscript><p class="problem">Ta strona wymaga włączonego JavaScriptu.</p></noscript>
