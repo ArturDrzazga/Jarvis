@@ -57,9 +57,11 @@ korzysta z Twojego logowania claude.ai.
    subskrypcją.
 2. Upewnij się, że **nie** masz ustawionej żadnej z tych zmiennych (ani w środowisku, ani w
    `.env`): `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
-   `CLAUDE_CODE_USE_VERTEX`. Mają pierwszeństwo przed subskrypcją, dlatego Jarvis sprawdza je
+   `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`. Mają pierwszeństwo przed subskrypcją, dlatego Jarvis sprawdza je
    przy starcie i odmawia uruchomienia, gdy któraś jest ustawiona, nawet z pustą wartością.
-   Jeśli w `~/.claude/settings.json` jest `apiKeyHelper`, `jarvis serve` tylko ostrzega.
+   Jeśli w `~/.claude/settings.json` jest `apiKeyHelper` albo blok `env` zawiera
+   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` lub `CLAUDE_CODE_USE_*`, `jarvis serve` tylko
+   ostrzega.
 
 Gdy skończy się limit subskrypcji, Jarvis odpowiada komunikatem (z godziną odnowienia, gdy jest znana), a
 zadanie Fridaya dostaje status `blocked` z powodem `limit`. Ponowne `jarvis run` wznawia tę
@@ -84,7 +86,7 @@ cp .env.example .env
 | `FRIDAY_WORKDIR` | repo, w którym pracuje Friday | katalog repo Jarvisa |
 | `FRIDAY_BRANCH` | gałąź, na której pracuje Friday; na innej `run` odmawia startu | `main` |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
-| `JARVIS_CHAT_MODEL` | model Claude do rozmowy (nie dla Fridaya): alias, np. `haiku` (zalecany, szybki), albo pełna nazwa; opis w `.env.example` | domyślny model SDK |
+| `JARVIS_CHAT_MODEL` | model Claude do rozmowy (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
@@ -180,7 +182,8 @@ wyłączony, więc nie da się mu przerwać głosem.
 Jarvis zasypia (niższy sygnał) i znów czeka na „hey Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
 sekund nic nie powiesz albo gdy powiesz „śpij” lub „Jarvis, śpij”. Po ponownym wybudzeniu
 rozmowa trwa dalej, chyba że minęła przerwa z `JARVIS_SESSION_IDLE_MIN`. Dźwięki krótsze niż
-0,4 s są pomijane, więc bardzo krótkie słowo (np. samo „tak”) może zostać zignorowane.
+0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „tak”) może zostać zignorowane. Wyjątkiem
+jest „śpij”, które działa niezależnie od długości.
 
 Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i słucha dalej;
 trzy takie błędy z rzędu kończą tryb.

@@ -52,9 +52,9 @@ zadaniu:
 
 ## Bezpieczeństwo konfiguracji
 
-- 🟡 (14.4) **Strażnik subskrypcji (`guard.py`) sprawdza tylko `ANTHROPIC_API_KEY`.** Pomija inne
+- ✅ (14.4, 14.7) **Strażnik subskrypcji (`guard.py`) sprawdza tylko `ANTHROPIC_API_KEY`.** Pomija inne
   płatne drogi: `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`
-  oraz `apiKeyHelper` i `env` w ustawieniach Claude Code. Zostało: blok `env`.
+  oraz `apiKeyHelper` i `env` w ustawieniach Claude Code.
 
 ## Drobne
 

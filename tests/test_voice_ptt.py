@@ -329,6 +329,26 @@ def test_record_skips_short_fragment_and_trims_leading_audio() -> None:
     assert recorded.pcm == audio.pcm[4 * ptt.BYTES_PER_S :]
 
 
+def test_record_ends_on_accepted_short_fragment() -> None:
+    audio = Audio(b"".join(bytes([i, 0]) * SAMPLE_RATE for i in range(8)), SAMPLE_RATE)
+    detectors = [FakeDetector([W, W, SPEAK, END], speech_ms=100) for _ in range(2)]
+    flow = Flow([], [audio], [])
+    loop = vad_loop(flow, 8, *detectors)
+    flow.recorder._blocks = [audio.pcm[i * ptt.BYTES_PER_S :][: ptt.BYTES_PER_S] for i in range(8)]
+    offered: list[bytes] = []
+
+    def second(fragment: Audio) -> bool:
+        offered.append(fragment.pcm)
+        assert flow.recorder.calls == ["start"]  # mikrofon nadal otwarty
+        return len(offered) == 2
+
+    recorded = loop.record(wait_s=60, min_speech_ms=250, accept_short=second)
+    # Każdy fragment: sekunda sprzed mowy i dwie sekundy do końca wypowiedzi.
+    second_len = ptt.BYTES_PER_S
+    assert offered == [audio.pcm[second_len : 4 * second_len], audio.pcm[5 * second_len :]]
+    assert recorded.pcm == audio.pcm[5 * second_len :]
+
+
 def test_record_short_fragments_do_not_extend_waiting() -> None:
     noises = [FakeDetector([SPEAK, END], speech_ms=100) for _ in range(9)]
     flow = Flow([], [SPEECH], [])

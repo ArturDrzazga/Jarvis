@@ -26,8 +26,9 @@ różnią, rozstrzyga kod zainstalowanej wersji.
   <https://code.claude.com/docs/en/authentication>
 - Wniosek dla Jarvisa: wystarczy jednorazowy `claude` → `/login` na koncie z subskrypcją i
   **brak** `ANTHROPIC_API_KEY` oraz `ANTHROPIC_AUTH_TOKEN` w środowisku. Strażnik z
-  `jarvis/guard.py` pilnuje przy starcie obu tych zmiennych oraz `CLAUDE_CODE_USE_BEDROCK`
-  i `CLAUDE_CODE_USE_VERTEX`, a o `apiKeyHelper` tylko ostrzega. Pole `env` w
+  `jarvis/guard.py` pilnuje przy starcie obu tych zmiennych oraz `CLAUDE_CODE_USE_BEDROCK`,
+  `_VERTEX` i `_FOUNDRY`, a o `apiKeyHelper` i takich zmiennych w bloku `env` w
+  `~/.claude/settings.json` tylko ostrzega. Pole `env` w
   `ClaudeAgentOptions` jest nakładane na środowisko rodzica, więc nie wolno w nim podawać klucza.
 - Weryfikacja w trakcie działania: komunikat `SystemMessage` z `subtype == "init"` ma w `data`
   pole `apiKeySource`. Wartość `"none"` oznacza, że klucz API nie jest używany: logowanie

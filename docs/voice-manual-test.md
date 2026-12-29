@@ -40,7 +40,8 @@ użyciu model rozpoznawania jest też pobierany).
 - Jarvis nie słyszy wezwania: obniż `JARVIS_WAKE_THRESHOLD` (np. 0.3).
 - Budzi się bez wezwania: podnieś próg (np. 0.7).
 - Zasypia za szybko albo za późno: zmień `JARVIS_AWAKE_TIMEOUT_S`.
-- Ignoruje samo „śpij”: słowo trwało krócej niż 0,4 s, powiedz „Jarvis, śpij”.
+- Ignoruje samo „śpij”: słowo zostało źle rozpoznane, powiedz „Jarvis, śpij”.
+- Ignoruje krótkie „tak” lub „nie”: słowo trwało krócej niż 0,25 s, powiedz je wyraźniej.
 - Ucina wypowiedź w pauzie: zwiększ `JARVIS_VAD_SILENCE_MS` (np. 1200).
 - „Nie znaleziono mikrofonu”: sprawdź domyślne urządzenie i zgodę systemu na dostęp do mikrofonu.
 - W stałym hałasie nagranie kończy się najpóźniej po 2 minutach.

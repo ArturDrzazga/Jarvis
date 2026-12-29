@@ -28,6 +28,8 @@ DEFAULT_WAKE_THRESHOLD = 0.5
 DEFAULT_AWAKE_TIMEOUT_S = 60
 DEFAULT_SESSION_IDLE_MIN = 30
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
+# Tylko aliasy objęte subskrypcją: `fable` i warianty `[1m]` mogą zużywać płatne kredyty.
+CHAT_MODELS = ("haiku", "sonnet", "opus")
 
 
 class ConfigError(ValueError):
@@ -82,7 +84,7 @@ def load_settings(
         friday_workdir=_path(values.get("FRIDAY_WORKDIR") or str(REPO_DIR)),
         friday_branch=values.get("FRIDAY_BRANCH") or DEFAULT_FRIDAY_BRANCH,
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
-        chat_model=values.get("JARVIS_CHAT_MODEL") or None,
+        chat_model=_chat_model(values.get("JARVIS_CHAT_MODEL")),
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
@@ -212,6 +214,19 @@ def _log_level(raw: str) -> str:
         allowed = ", ".join(sorted(LOG_LEVELS))
         raise ConfigError(f"JARVIS_LOG_LEVEL={raw!r} jest nieznany. Dozwolone: {allowed}.")
     return level
+
+
+def _chat_model(raw: str | None) -> str | None:
+    """Sprawdź model rozmowy; pusty oznacza domyślny model SDK (`None`)."""
+    if not raw:
+        return None
+    model = raw.lower()
+    if model not in CHAT_MODELS:
+        raise ConfigError(
+            f"JARVIS_CHAT_MODEL={raw!r} jest niedozwolony. Dozwolone: {', '.join(CHAT_MODELS)} "
+            "albo puste (model domyślny). Inne modele mogą zużywać płatne kredyty."
+        )
+    return model
 
 
 def _stt_device(raw: str) -> str:

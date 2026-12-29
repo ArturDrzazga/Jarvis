@@ -184,6 +184,23 @@ def test_env_example_lists_every_variable() -> None:
         assert f"\n{name}=" in text
 
 
+@pytest.mark.parametrize("model", ["haiku", "sonnet", "opus", "Haiku"])
+def test_allowed_chat_models(tmp_path: Path, model: str) -> None:
+    assert _load(tmp_path, JARVIS_CHAT_MODEL=model).chat_model == model.lower()
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["fable", "sonnet[1m]", "opus[1m]", "default", "best", "opusplan", "claude-haiku-5-5", "hajku"],
+)
+def test_other_chat_models_rejected(tmp_path: Path, model: str) -> None:
+    with pytest.raises(ConfigError) as info:
+        _load(tmp_path, JARVIS_CHAT_MODEL=model)
+    message = str(info.value)
+    assert f"JARVIS_CHAT_MODEL={model!r} jest niedozwolony" in message
+    assert "haiku, sonnet, opus" in message
+
+
 @pytest.mark.parametrize("silence", ["abc", "0", "-5", "1.5"])
 def test_invalid_vad_silence_rejected(tmp_path: Path, silence: str) -> None:
     with pytest.raises(ConfigError, match="JARVIS_VAD_SILENCE_MS"):

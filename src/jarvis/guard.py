@@ -17,7 +17,9 @@ PAID_VARS = (
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
 )
+CLOUD_PREFIX = "CLAUDE_CODE_USE_"
 API_KEY_HELPER = "apiKeyHelper"
 
 
@@ -62,10 +64,10 @@ def claude_settings_file() -> Path:
     return Path.home() / ".claude" / "settings.json"
 
 
-def api_key_helper_warning(settings_file: Path | None = None) -> str | None:
-    """Ostrzeżenie, gdy w ustawieniach Claude Code jest `apiKeyHelper`; inaczej `None`.
+def claude_settings_warnings(settings_file: Path | None = None) -> list[str]:
+    """Ostrzeżenia o płatnych drogach w ustawieniach Claude Code: `apiKeyHelper` i blok `env`.
 
-    Nie blokuje startu. Wartość ustawienia nie trafia do tekstu. Brak pliku jest w porządku,
+    Nie blokują startu. Wartości ustawień nie trafiają do tekstu. Brak pliku jest w porządku,
     a pliku, którego nie da się odczytać, dotyczy osobne ostrzeżenie.
     `settings_file` domyślnie to `claude_settings_file()`.
     """
@@ -73,12 +75,27 @@ def api_key_helper_warning(settings_file: Path | None = None) -> str | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
-        return None
+        return []
     except (OSError, ValueError):
-        return f"Nie udało się odczytać {path}, więc nie sprawdzono ustawienia {API_KEY_HELPER}."
-    if not isinstance(data, dict) or API_KEY_HELPER not in data:
-        return None
-    return (
-        f"W {path} jest ustawienie {API_KEY_HELPER}. Claude Code może przez nie użyć klucza "
-        "płatnego API zamiast subskrypcji. Jeśli go nie potrzebujesz, usuń je."
-    )
+        return [f"Nie udało się odczytać {path}, więc nie sprawdzono {API_KEY_HELPER} ani env."]
+    if not isinstance(data, dict):
+        return []
+    warnings = []
+    if API_KEY_HELPER in data:
+        warnings.append(
+            f"W {path} jest ustawienie {API_KEY_HELPER}. Claude Code może przez nie użyć klucza "
+            "płatnego API zamiast subskrypcji. Jeśli go nie potrzebujesz, usuń je."
+        )
+    if names := _paid_env_names(data.get("env")):
+        warnings.append(
+            f"W {path}, w bloku env, jest: {', '.join(names)}. Claude Code może przez to użyć "
+            "płatnej usługi zamiast subskrypcji. Jeśli tego nie potrzebujesz, usuń te wpisy."
+        )
+    return warnings
+
+
+def _paid_env_names(env: object) -> list[str]:
+    """Nazwy z bloku `env`, które mogą ominąć subskrypcję (także każde `CLAUDE_CODE_USE_*`)."""
+    if not isinstance(env, dict):
+        return []
+    return [name for name in env if name in PAID_VARS or name.startswith(CLOUD_PREFIX)]

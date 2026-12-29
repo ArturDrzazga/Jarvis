@@ -184,15 +184,21 @@ class VoiceLoop:
         except TtsError as exc:
             self.echo(str(exc))
 
-    def record(self, wait_s: float = SPEECH_WAIT_S, min_speech_ms: int = 0) -> Audio:
+    def record(
+        self,
+        wait_s: float = SPEECH_WAIT_S,
+        min_speech_ms: int = 0,
+        accept_short: Callable[[Audio], bool] | None = None,
+    ) -> Audio:
         """Jedno nagranie, zakończone klawiszem albo (z detektorem) ciszą.
 
         Z detektorem: gdy przez `wait_s` nikt się nie odezwie, nagranie jest puste, a fragmenty
-        z mową krótszą niż `min_speech_ms` są pomijane i nie wydłużają czekania.
+        z mową krótszą niż `min_speech_ms` są pomijane i nie wydłużają czekania. Wyjątkiem jest
+        fragment przyjęty przez `accept_short`, wołane przy otwartym mikrofonie: kończy nagranie.
         """
         if self.new_detector is None:
             return self._record_until_key()
-        return self._record_until_silence(self.new_detector, wait_s, min_speech_ms)
+        return self._record_until_silence(self.new_detector, wait_s, min_speech_ms, accept_short)
 
     def _record_until_key(self) -> Audio:
         """Nagrywaj do naciśnięcia Enter (mikrofon zamykany także przy przerwaniu)."""
@@ -206,7 +212,11 @@ class VoiceLoop:
         return audio
 
     def _record_until_silence(
-        self, new_detector: Callable[[], Detector], wait_s: float, min_speech_ms: int
+        self,
+        new_detector: Callable[[], Detector],
+        wait_s: float,
+        min_speech_ms: int,
+        accept_short: Callable[[Audio], bool] | None,
     ) -> Audio:
         """Nagrywaj, aż mówca zamilknie; bez mowy zwraca puste nagranie."""
         detector = new_detector()  # przed otwarciem mikrofonu, bo może wczytywać model
@@ -214,7 +224,9 @@ class VoiceLoop:
         self.recorder.start(blocks.put)
         try:
             self.echo(VAD_RECORDING_TEXT)
-            start = self._wait_for_speech(detector, new_detector, blocks, wait_s, min_speech_ms)
+            start = self._wait_for_speech(
+                detector, new_detector, blocks, wait_s, min_speech_ms, accept_short
+            )
         finally:
             audio = self.recorder.stop()
         return Audio(b"" if start is None else audio.pcm[start:], audio.sample_rate)
@@ -226,12 +238,14 @@ class VoiceLoop:
         blocks: SimpleQueue[bytes],
         wait_s: float,
         min_speech_ms: int,
+        accept_short: Callable[[Audio], bool] | None,
     ) -> int | None:
         """Czekaj na koniec wypowiedzi; zwraca jej początek w bajtach albo `None`, gdy jej nie było.
 
         Limit `MAX_RECORDING_S` liczy się od początku mowy, a nie od otwarcia mikrofonu.
         """
         received = 0
+        heard = bytearray()  # wszystko, co dotąd nagrano, dla `accept_short`
         speech_start: int | None = None
         while True:
             try:
@@ -242,16 +256,25 @@ class VoiceLoop:
             if speech_start is None and detector.state is not VadState.WAITING:
                 speech_start = received
             received += len(block)
-            if ended and detector.speech_ms < min_speech_ms:
+            heard += block
+            if ended and speech_start is not None and detector.speech_ms < min_speech_ms:
+                start = _with_pre_roll(speech_start)
+                if accept_short and accept_short(Audio(bytes(heard[start:]), SAMPLE_RATE)):
+                    return start
                 detector, speech_start, ended = new_detector(), None, False
             if speech_start is None:
                 if received >= wait_s * BYTES_PER_S:
                     return None
             elif ended or received - speech_start >= MAX_RECORDING_S * BYTES_PER_S:
-                return max(0, speech_start - int(PRE_ROLL_S * SAMPLE_RATE) * SAMPLE_WIDTH)
+                return _with_pre_roll(speech_start)
 
     def _transcribe(self, audio: Audio) -> str:
         """Tekst z nagrania; puste nagranie daje pusty tekst."""
         if not audio.pcm:
             return ""
         return self.transcribe(audio).strip()
+
+
+def _with_pre_roll(speech_start: int) -> int:
+    """Początek wypowiedzi (w bajtach) cofnięty o `PRE_ROLL_S`."""
+    return max(0, speech_start - int(PRE_ROLL_S * SAMPLE_RATE) * SAMPLE_WIDTH)

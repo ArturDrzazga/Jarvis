@@ -452,14 +452,16 @@ def test_shutdown_timeout_cancels_running_task(tmp_path: Path) -> None:
     assert events == ["start", "cancelled"]
 
 
-def test_serve_warns_about_api_key_helper_but_starts(
+def test_serve_warns_about_claude_settings_but_starts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     claude_settings: Path,
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    claude_settings.write_text('{"apiKeyHelper": "x"}', encoding="utf-8")
+    claude_settings.write_text(
+        '{"apiKeyHelper": "x", "env": {"CLAUDE_CODE_USE_FOUNDRY": "1"}}', encoding="utf-8"
+    )
     started: list[object] = []
     monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
     monkeypatch.setattr(api, "load_settings", lambda: _settings(tmp_path, TOKEN))
@@ -468,8 +470,10 @@ def test_serve_warns_about_api_key_helper_but_starts(
     monkeypatch.setattr(api.uvicorn, "run", lambda app, **kwargs: started.append(app))
     api.serve()
     assert len(started) == 1
-    assert "apiKeyHelper" in capsys.readouterr().err
-    assert "apiKeyHelper" in caplog.text
+    printed = capsys.readouterr().err
+    for name in ("apiKeyHelper", "CLAUDE_CODE_USE_FOUNDRY"):
+        assert name in printed
+        assert name in caplog.text
 
 
 def test_serve_recovers_abandoned_tasks_before_start(

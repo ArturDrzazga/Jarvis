@@ -30,7 +30,7 @@ MAX_SERVICE_ERRORS = 3  # tyle chwilowych błędów usługi z rzędu kończy try
 # Także pisownie, które Whisper daje dla tych samych słów („Dżarwis”, „spij”).
 SLEEP_COMMAND = re.compile(r"(?:(?:j|dż)ar[vw]is )?[śs]pij")
 SLEEP_REPLY_TEXT = "Dobrze."
-MIN_SPEECH_MS = 400  # krótszy fragment to szum, a nie wypowiedź
+MIN_SPEECH_MS = 250  # krótszy fragment to szum, chyba że to komenda „śpij”
 SIGNAL_HZ = 880
 SLEEP_SIGNAL_HZ = 440  # niżej niż przy wybudzeniu
 SIGNAL_S = 0.15
@@ -81,6 +81,7 @@ class HandsFreeLoop:
     session_id: str | None = None
     state: HandsFreeState = field(default=HandsFreeState.LISTENING, init=False)
     _audio: Audio | None = field(default=None, init=False)
+    _sleep_heard: bool = field(default=False, init=False)  # „śpij” krótsze niż MIN_SPEECH_MS
     _reply: str = field(default="", init=False)
     _after_reply: HandsFreeState = field(default=HandsFreeState.RECORDING, init=False)
     _awake_until: float = field(default=0.0, init=False)  # według `clock`
@@ -139,11 +140,22 @@ class HandsFreeLoop:
         remaining_s = self._awake_until - self.clock()
         if remaining_s <= 0:
             return HandsFreeState.SLEEP
-        audio = self.voice.record(remaining_s, MIN_SPEECH_MS)
+        self._sleep_heard = False
+        audio = self.voice.record(remaining_s, MIN_SPEECH_MS, self._is_short_sleep_command)
+        if self._sleep_heard:
+            return self._say(SLEEP_REPLY_TEXT, then=HandsFreeState.SLEEP)
         if not audio.pcm:
             return HandsFreeState.SLEEP
         self._audio = audio
         return HandsFreeState.THINKING
+
+    def _is_short_sleep_command(self, audio: Audio) -> bool:
+        """Czy fragment krótszy niż `MIN_SPEECH_MS` to „śpij”; inny tekst to szum, więc przepada."""
+        text = self.voice.transcribe(audio).strip()
+        self._sleep_heard = is_sleep_command(text)
+        if self._sleep_heard:
+            self.voice.echo(f"Ty: {text}")
+        return self._sleep_heard
 
     def _think(self) -> HandsFreeState:
         """Zamień nagranie na odpowiedź; pusty tekst pomiń, bez przedłużania czuwania."""

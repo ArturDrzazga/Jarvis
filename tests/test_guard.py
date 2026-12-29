@@ -1,5 +1,6 @@
 """Testy strażnika subskrypcji (`jarvis.guard`)."""
 
+import json
 import os
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import pytest
 
 from jarvis.guard import (
     PAID_VARS,
-    api_key_helper_warning,
+    claude_settings_warnings,
     ensure_subscription_only,
     find_paid_vars,
     paid_vars_message,
@@ -55,6 +56,7 @@ def test_paid_vars_list() -> None:
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
     }
 
 
@@ -87,8 +89,7 @@ def test_message_lists_all_found_vars(tmp_path: Path) -> None:
 def test_api_key_helper_gives_warning_without_value(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text('{"apiKeyHelper": "sekret.sh"}', encoding="utf-8")
-    warning = api_key_helper_warning(path)
-    assert warning is not None
+    [warning] = claude_settings_warnings(path)
     assert "jest ustawienie apiKeyHelper" in warning
     assert "sekret.sh" not in warning
 
@@ -98,22 +99,46 @@ def test_no_api_key_helper_no_warning(content: str | None, tmp_path: Path) -> No
     path = tmp_path / "settings.json"
     if content is not None:
         path.write_text(content, encoding="utf-8")
-    assert api_key_helper_warning(path) is None
+    assert claude_settings_warnings(path) == []
+
+
+@pytest.mark.parametrize("name", [*PAID_VARS, "CLAUDE_CODE_USE_NOWA_CHMURA"])
+def test_paid_var_in_settings_env_warns_without_value(name: str, tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"env": {"INNA": "1", name: "sekret-123"}}), encoding="utf-8")
+    [warning] = claude_settings_warnings(path)
+    assert f"w bloku env, jest: {name}." in warning
+    assert "sekret-123" not in warning
+
+
+def test_api_key_helper_and_env_give_separate_warnings(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    env = {"ANTHROPIC_API_KEY": "x", "CLAUDE_CODE_USE_FOUNDRY": "1"}
+    path.write_text(json.dumps({"apiKeyHelper": "x", "env": env}), encoding="utf-8")
+    helper, env_warning = claude_settings_warnings(path)
+    assert "apiKeyHelper" in helper
+    assert "ANTHROPIC_API_KEY, CLAUDE_CODE_USE_FOUNDRY" in env_warning
+
+
+@pytest.mark.parametrize("env", [{}, {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "1"}, None, ["x"]])
+def test_harmless_settings_env_no_warning(env: object, tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"env": env}), encoding="utf-8")
+    assert claude_settings_warnings(path) == []
 
 
 @pytest.mark.parametrize("content", [b"{", b"\xff\xfe"])
 def test_unreadable_settings_warn_instead_of_crash(content: bytes, tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_bytes(content)
-    warning = api_key_helper_warning(path)
-    assert warning is not None
+    [warning] = claude_settings_warnings(path)
     assert "Nie udało się odczytać" in warning
 
 
 def test_default_settings_file_is_used(claude_settings: Path) -> None:
-    assert api_key_helper_warning() is None
+    assert claude_settings_warnings() == []
     claude_settings.write_text('{"apiKeyHelper": "x"}', encoding="utf-8")
-    assert api_key_helper_warning() is not None
+    assert len(claude_settings_warnings()) == 1
 
 
 def _run_startup(**extra: str) -> subprocess.CompletedProcess[str]:

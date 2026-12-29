@@ -180,9 +180,9 @@ def awake_loop(world: World, **overrides: Any) -> HandsFreeLoop:
     waits: list[float] = []
     record = loop.voice.record
 
-    def spy(wait_s: float, min_speech_ms: int) -> Audio:
+    def spy(wait_s: float, *args: Any) -> Audio:
         waits.append(wait_s)
-        return record(wait_s, min_speech_ms)
+        return record(wait_s, *args)
 
     loop.voice.record = spy  # type: ignore[method-assign]
     world.waits = waits  # type: ignore[attr-defined]
@@ -241,7 +241,52 @@ def test_short_noise_is_ignored_without_extending_awake_time() -> None:
     )
     assert [loop.step(), loop.step()] == [S.SLEEP, S.LISTENING]
     assert blocks == 120
-    assert world.events == ["wake", "signal", "mic on", "mic off", "sleep"]
+    # Krótkie dźwięki trafiają tylko do STT (szukanie „śpij”), przy otwartym mikrofonie.
+    assert "stt" in world.events
+    without_stt = [event for event in world.events if event != "stt"]
+    assert without_stt == ["wake", "signal", "mic on", "mic off", "sleep"]
+
+
+def spoken_word(ms: int, text: str) -> tuple[World, HandsFreeLoop]:
+    """Wybudzona pętla z prawdziwym detektorem i jednym słowem o długości `ms`, potem cisza."""
+
+    class OneWord(World):
+        def start(self, on_block: Any = None) -> None:
+            self.events.append("mic on")
+            self._text = text
+            on_block(b"\x01\x00" * (FRAME_BYTES // 2) * (ms // FRAME_MS))
+            on_block(bytes(FRAME_BYTES * 30))
+            on_block(bytes(60 * ptt.BYTES_PER_S))
+
+    world = OneWord([])
+    loop = awake_loop(
+        world,
+        new_detector=lambda: SpeechEndDetector(800, model=lambda frame: float(frame.any())),
+    )
+    return world, loop
+
+
+@pytest.mark.parametrize("ms", [FRAME_MS, 224, 256, 400, 1000])
+def test_sleep_command_works_at_any_length(ms: int) -> None:
+    world, loop = spoken_word(ms, "Śpij.")
+    states = [loop.step()]
+    while states[-1] is not S.LISTENING:
+        states.append(loop.step())
+    assert states[-3:] == [S.SPEAKING, S.SLEEP, S.LISTENING]
+    assert world.output.count("Ty: Śpij.") == 1
+    assert "chat" not in world.events
+    assert world.events[-2:] == ["speak", "sleep"]
+
+
+@pytest.mark.parametrize(("ms", "heard"), [(224, False), (256, True)])
+def test_short_word_threshold_is_250_ms(ms: int, heard: bool) -> None:
+    assert handsfree.MIN_SPEECH_MS == 250
+    world, loop = spoken_word(ms, "Tak.")
+    assert loop.step() is (S.THINKING if heard else S.SLEEP)
+    if heard:
+        loop.step()
+    assert ("Ty: Tak." in world.output) is heard
+    assert ("chat" in world.events) is heard
 
 
 def test_sleep_signal_failure_still_sleeps() -> None:
