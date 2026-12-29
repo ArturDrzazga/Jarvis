@@ -62,6 +62,10 @@ class JarvisClient:
         """Stan pracy Fridaya: `{current, queue, finished}`."""
         return self._request("GET", "/runner")
 
+    def events(self, after: int) -> dict[str, Any]:
+        """Zakończone zadania po zdarzeniu `after`: `{last, events}`."""
+        return self._request("GET", "/events", params={"after": after})
+
     def unblock_task(self, task_id: str) -> dict[str, Any]:
         """Odblokuj zadanie (`blocked → todo`): pola frontmattera zadania."""
         return self._request("POST", f"/tasks/{task_id}/unblock")

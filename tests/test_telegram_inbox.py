@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -30,6 +31,7 @@ from jarvis.client import (
     TransientError,
 )
 from jarvis.session import SessionIdle
+from jarvis.telegram_events import RunNotifier
 from jarvis.telegram_inbox import InboxPanel
 
 TOKEN = "123456:bardzo-tajny-token"
@@ -410,8 +412,8 @@ def test_watch_survives_errors(error: Exception, monkeypatch: pytest.MonkeyPatch
     assert session.calls[0].text == PROPOSAL_TEXT
 
 
-def test_running_bot_sends_new_proposals() -> None:
-    """Cały `run_bot`: propozycja przychodzi w trakcie odbierania wiadomości."""
+def test_running_bot_sends_new_proposals_and_results(tmp_path: Path) -> None:
+    """Cały `run_bot`: propozycja i wynik zadania przychodzą w trakcie odbierania wiadomości."""
 
     class Session(FakeSession):
         async def make_request(self, bot: Bot, method: Any, timeout: int | None = None) -> Any:
@@ -421,11 +423,17 @@ def test_running_bot_sends_new_proposals() -> None:
             if isinstance(method, GetUpdates):
                 await asyncio.sleep(0.01)
                 return []
-            if isinstance(method, SendMessage):
+            if isinstance(method, SendMessage) and len(self.of(SendMessage)) == 2:
                 raise KeyboardInterrupt
             return True
 
     session = Session()
+    client = FakeClient(_proposal())
+    event = {"id": 1, "task_id": "T-0001", "title": "Testy", "status": "done", "outcome": "ok"}
+    reply = {"last": 1, "events": [{**event, "summary": "Gotowe."}]}
+    client.events = lambda after: reply  # type: ignore[attr-defined]
+    cursor = tmp_path / "cursor.txt"
+    cursor.write_text("0", encoding="utf-8")
     library = logging.getLogger("aiogram")
     handlers, propagate = library.handlers, library.propagate
     try:
@@ -436,12 +444,16 @@ def test_running_bot_sends_new_proposals() -> None:
                 _no_chat,
                 SessionIdle(),
                 NO_VOICE,
-                InboxPanel(FakeClient(_proposal())),  # type: ignore[arg-type]
+                InboxPanel(client),  # type: ignore[arg-type]
+                RunNotifier(client, cursor),  # type: ignore[arg-type]
                 session,
             )
     finally:
         library.handlers, library.propagate = handlers, propagate
-    assert [call.text for call in session.of(SendMessage)] == [PROPOSAL_TEXT]
+    assert {call.text for call in session.of(SendMessage)} == {
+        PROPOSAL_TEXT,
+        "✅ T-0001 zrobione (done): Testy\nGotowe.",
+    }
 
 
 def test_network_error_does_not_stop_other_proposals() -> None:

@@ -296,6 +296,7 @@ def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
 def telegram() -> None:
     """Uruchom bota Telegram (osobny proces, działa do Ctrl+C)."""
     from jarvis.telegram import TelegramBotError, run_bot  # import tu: ciężka biblioteka
+    from jarvis.telegram_events import CURSOR_FILE_NAME, RunNotifier
     from jarvis.telegram_inbox import InboxPanel
 
     client = make_client()
@@ -313,6 +314,7 @@ def telegram() -> None:
             SessionIdle(settings.session_idle_min),
             build_voice_messages(settings),
             InboxPanel(client),
+            RunNotifier(client, settings.log_dir / CURSOR_FILE_NAME),
         )
     except TelegramBotError as exc:
         _fail(exc)

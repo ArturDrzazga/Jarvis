@@ -47,7 +47,7 @@ zadaniu:
   ręcznie w Obsidianie. Lepiej pominąć taki plik i zapisać ostrzeżenie w logu.
 - ✅ (14.5) **`UsageLog.read()`**: jeden uszkodzony wiersz `usage.jsonl` (np. ucięty przy awarii) daje
   trwały błąd 500 na `GET /usage`.
-- Wiersz `usage.jsonl` ucięty bez znaku nowej linii skleja się z następnym wpisem, więc `read()`
+- ✅ (17.2) Wiersz `usage.jsonl` ucięty bez znaku nowej linii skleja się z następnym wpisem, więc `read()`
   pomija oba.
 
 ## Bezpieczeństwo konfiguracji
@@ -137,3 +137,6 @@ kolejki.
 - **Wznowienie po limicie z kolejki (`runqueue.py`, `friday.py`).** Wznowienie nie sprawdza
   czystości drzewa. Jeśli takie zadanie czeka za innym, które skończy się `blocked` i zostawi
   zmiany, ruszy samo na cudzych zmianach i może je zacommitować jako swoje.
+- **Zdarzenia (`events.py`, `telegram_events.py`).** `events.jsonl` rośnie bez ograniczeń i jest w
+  całości trzymany w pamięci usługi. Ręcznie zepsuty wpis z `id`, ale bez innych pól, zatrzyma
+  wszystkie następne powiadomienia bota.

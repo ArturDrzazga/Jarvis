@@ -9,7 +9,7 @@ import pytest
 
 from jarvis import runqueue
 from jarvis.friday import RunRefusedError, RunResult
-from jarvis.runqueue import RunQueue
+from jarvis.runqueue import FinishedRun, RunQueue
 from jarvis.tasks import TaskNotFoundError
 
 
@@ -208,3 +208,40 @@ def test_only_recent_results_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
         assert ids(queue.state()["finished"]) == ["T-0002", "T-0003"]
 
     play(scenario)
+
+
+def test_every_result_is_reported_even_after_shutdown() -> None:
+    async def scenario() -> None:
+        runner = FakeRunner()
+        runner.errors["T-0002"] = RunRefusedError("Brudne repo.")
+        reported: list[FinishedRun] = []
+        queue = RunQueue(runner, on_finish=reported.append)
+        for number in (1, 2, 3, 4):
+            queue.submit(f"T-000{number}")
+        await runner.finish()
+        await queue.close()
+        assert [(run.task_id, run.outcome) for run in reported] == [
+            ("T-0001", "ok"),
+            ("T-0002", "refused"),
+            ("T-0003", "interrupted"),
+            ("T-0004", "refused"),
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_broken_report_does_not_stop_the_queue(caplog: pytest.LogCaptureFixture) -> None:
+    def broken(run: FinishedRun) -> None:
+        raise ValueError("zła notatka")
+
+    async def scenario() -> None:
+        runner = FakeRunner()
+        queue = RunQueue(runner, on_finish=broken)
+        queue.submit("T-0001")
+        queue.submit("T-0002")
+        await runner.finish()
+        await runner.finish()
+        assert ids(queue.state()["finished"]) == ["T-0001", "T-0002"]
+
+    asyncio.run(scenario())
+    assert "Nie udało się zgłosić wyniku T-0001" in caplog.text

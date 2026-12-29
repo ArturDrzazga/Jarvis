@@ -16,8 +16,11 @@ from jarvis.tasks import TaskClaimError, TaskFormatError, TaskNotFoundError
 
 OUTCOME_REFUSED = "refused"
 OUTCOME_ERROR = "error"
+OUTCOME_INTERRUPTED = "interrupted"
 DUPLICATE_TEXT = "Zadanie {task_id} jest już w toku albo czeka w kolejce."
 ERROR_TEXT = "Nieoczekiwany błąd: {error}. Szczegóły są w logu usługi."
+INTERRUPTED_TEXT = "Zatrzymano usługę w trakcie pracy."
+DROPPED_TEXT = "Zatrzymano usługę, zanim przyszła kolej na to zadanie. Uruchom je ponownie."
 FINISHED_LIMIT = 20  # tyle ostatnich wyników pamięta usługa (do restartu)
 
 logger = logging.getLogger(__name__)
@@ -47,8 +50,9 @@ class QueuedRun:
 class FinishedRun:
     """Wynik uruchomienia.
 
-    `outcome` jak w `RunResult` albo `refused` (Friday nie zaczął, zadanie bez zmian) i `error`
-    (nieoczekiwany wyjątek). W tych dwóch przypadkach `status` to `None`.
+    `outcome` jak w `RunResult` albo `refused` (Friday nie zaczął, zadanie bez zmian), `error`
+    (nieoczekiwany wyjątek) i `interrupted` (zatrzymano usługę). W tych trzech przypadkach
+    `status` to `None`.
     """
 
     run_id: str
@@ -63,11 +67,18 @@ class RunQueue:
 
     Kolejka żyje w pamięci: po zatrzymaniu usługi czekające zadania zostają `todo`.
     Metody trzeba wołać z pętli zdarzeń usługi. `clock` zwraca sekundy (w testach atrapa).
+    `on_finish` dostaje każdy wynik, także odmowę i przerwanie; jego błąd trafia tylko do logu.
     """
 
-    def __init__(self, runner: TaskRunner, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        runner: TaskRunner,
+        clock: Callable[[], float] = time.monotonic,
+        on_finish: Callable[[FinishedRun], object] | None = None,
+    ) -> None:
         self._runner = runner
         self._clock = clock
+        self._on_finish = on_finish
         self._waiting: deque[QueuedRun] = deque()
         self._finished: deque[FinishedRun] = deque(maxlen=FINISHED_LIMIT)
         self._current: QueuedRun | None = None
@@ -108,12 +119,14 @@ class RunQueue:
 
     async def close(self) -> None:
         """Porzuć czekające zadania i przerwij bieżące (runner oznacza je jako `blocked`)."""
-        for item in self._waiting:
-            logger.warning("Zatrzymanie usługi: %s nie zostało uruchomione", item.task_id)
+        dropped = list(self._waiting)
         self._waiting.clear()
         if self._worker is not None and not self._worker.done():
             self._worker.cancel()
             await asyncio.wait([self._worker])
+        for item in dropped:
+            logger.warning("Zatrzymanie usługi: %s nie zostało uruchomione", item.task_id)
+            self._finish(_without_status(item, OUTCOME_REFUSED, DROPPED_TEXT))
 
     async def _drain(self) -> None:
         """Wykonuj zadania, aż kolejka się opróżni."""
@@ -122,9 +135,22 @@ class RunQueue:
             self._current, self._started = item, self._clock()
             try:
                 finished = await self._execute(item)
+            except asyncio.CancelledError:  # zatrzymanie usługi; runner zablokował już zadanie
+                self._finish(_without_status(item, OUTCOME_INTERRUPTED, INTERRUPTED_TEXT))
+                raise
             finally:
                 self._current = None
-            self._finished.append(finished)
+            self._finish(finished)
+
+    def _finish(self, finished: FinishedRun) -> None:
+        """Zapamiętaj wynik i przekaż go do `on_finish`."""
+        self._finished.append(finished)
+        if self._on_finish is None:
+            return
+        try:
+            self._on_finish(finished)
+        except Exception:
+            logger.exception("Nie udało się zgłosić wyniku %s", finished.task_id)
 
     async def _execute(self, item: QueuedRun) -> FinishedRun:
         """Jedno uruchomienie; żaden błąd nie zatrzymuje kolejki."""
@@ -132,9 +158,13 @@ class RunQueue:
             result = await self._runner.run(item.task_id)
         except (RunRefusedError, TaskClaimError, TaskFormatError, TaskNotFoundError) as error:
             logger.warning("Friday nie zaczął %s: %s", item.task_id, error)
-            return FinishedRun(item.run_id, item.task_id, None, OUTCOME_REFUSED, str(error))
+            return _without_status(item, OUTCOME_REFUSED, str(error))
         except Exception as error:
             logger.exception("Nieoczekiwany błąd pracy nad %s", item.task_id)
-            text = ERROR_TEXT.format(error=error)
-            return FinishedRun(item.run_id, item.task_id, None, OUTCOME_ERROR, text)
+            return _without_status(item, OUTCOME_ERROR, ERROR_TEXT.format(error=error))
         return FinishedRun(item.run_id, item.task_id, result.status, result.outcome, result.text)
+
+
+def _without_status(item: QueuedRun, outcome: str, text: str) -> FinishedRun:
+    """Wynik uruchomienia, którego runner nie zakończył zwykłą drogą."""
+    return FinishedRun(item.run_id, item.task_id, None, outcome, text)

@@ -82,7 +82,7 @@ cp .env.example .env
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
 | `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
-| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl` | `./logs` |
+| `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań) | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
 | `JARVIS_LOCAL_TOKEN` | token API usługi (wymagany przez `serve` i klienta) | — |
@@ -233,6 +233,11 @@ Nową propozycję z Inboxu bot wysyła sam, zwykle w ciągu kilkunastu sekund, z
 ✅ Zatwierdź i ❌ Odrzuć. Po kliknięciu dopisuje do wiadomości wynik. Zatwierdzone uruchomienie
 trwa w tle albo czeka w kolejce. `/inbox` pokazuje wszystkie oczekujące propozycje, a po
 ponownym starcie bot wysyła je jeszcze raz.
+
+Gdy Friday skończy zadanie, bot wysyła status (`done` albo `blocked`), tytuł i wynik w jednym
+zdaniu. Pisze też, gdy zadanie z kolejki nie mogło ruszyć albo przerwało je zatrzymanie usługi.
+Wyniki z czasu, gdy bot był wyłączony, przychodzą po jego starcie. Przy pierwszym uruchomieniu bot
+pomija wcześniejsze wyniki.
 
 Głosówkę (do 10 minut) bot rozpoznaje lokalnie modelem z `JARVIS_STT_MODEL` i odpowiada tekstem,
 a z `TELEGRAM_VOICE_REPLY=true` także głosówką. Pierwsza głosówka po starcie trwa dłużej, bo

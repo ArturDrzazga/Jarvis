@@ -16,6 +16,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
 from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import load_settings
+from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError, load_friday_prompt
 from jarvis.inbox import InboxStore
 from jarvis.review import Reviewer, Verdict
@@ -265,7 +266,9 @@ def test_second_run_waits_until_first_ends(make_runner, store, inbox, usage, tas
         working -= 1
         yield result()
 
-    app = create_app(object(), make_runner(slow_query), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(), make_runner(slow_query), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+    )
     responses = post_run(app, task_id, second)
 
     assert [response.status_code for response in responses] == [202, 202]
@@ -307,7 +310,9 @@ def test_queued_task_is_refused_when_previous_left_changes(
         await asyncio.sleep(0.2)  # drugie zgłoszenie przychodzi w trakcie pracy
         yield result(limited=True)
 
-    app = create_app(object(), make_runner(unfinished), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(), make_runner(unfinished), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+    )
     responses = post_run(app, task_id, second)
 
     assert [response.status_code for response in responses] == [202, 202]
@@ -319,7 +324,15 @@ def test_queued_task_is_refused_when_previous_left_changes(
 
 
 def test_refused_run_releases_the_runner(make_runner, store, inbox, usage, repo, task_id) -> None:
-    app = create_app(object(), make_runner(EditingQuery()), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(),
+        make_runner(EditingQuery()),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        TOKEN,
+    )
     (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
     [refused] = post_run(app, task_id)
     assert refused.status_code == 409
@@ -378,7 +391,9 @@ def test_approved_run_respects_start_conditions(
     make_runner, store, inbox, usage, repo, task_id
 ) -> None:
     query = EditingQuery()
-    app = create_app(object(), make_runner(query), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(), make_runner(query), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+    )
     inbox.create("run", task_id)
     (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
     [refused] = post_paths(app, "/inbox/P-0001/approve")
@@ -402,7 +417,9 @@ def test_run_proposal_is_approved_when_queued(make_runner, store, inbox, usage, 
         await asyncio.sleep(0.2)
         yield result()
 
-    app = create_app(object(), make_runner(slow_query), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(), make_runner(slow_query), store, inbox, usage, EventLog(usage.path.parent), TOKEN
+    )
     inbox.create("run", task_id)
     inbox.create("run", second)
     first, repeated, rejected, queued = post_paths(
@@ -424,7 +441,15 @@ def test_run_proposal_is_approved_when_queued(make_runner, store, inbox, usage, 
 def test_proposal_of_task_already_in_queue_stays_pending(
     make_runner, store, inbox, usage, task_id
 ) -> None:
-    app = create_app(object(), make_runner(EditingQuery()), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(),
+        make_runner(EditingQuery()),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        TOKEN,
+    )
     inbox.create("run", task_id)
     _, duplicate = post_paths(app, f"/tasks/{task_id}/run", "/inbox/P-0001/approve")
     assert duplicate.status_code == 409
@@ -432,7 +457,15 @@ def test_proposal_of_task_already_in_queue_stays_pending(
 
 
 def test_simultaneous_approvals_create_one_task(make_runner, store, inbox, usage) -> None:
-    app = create_app(object(), make_runner(EditingQuery()), store, inbox, usage, TOKEN)
+    app = create_app(
+        object(),
+        make_runner(EditingQuery()),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        TOKEN,
+    )
     inbox.create("task", "# Tytuł\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy")
     responses = post_paths(app, *["/inbox/P-0001/approve"] * 5)
     assert sorted(response.status_code for response in responses) == [200, 409, 409, 409, 409]

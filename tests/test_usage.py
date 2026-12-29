@@ -63,6 +63,15 @@ def test_read_skips_broken_line_with_warning(
     assert "[2]" in caplog.text
 
 
+def test_entry_after_torn_line_is_kept(tmp_path: Path) -> None:
+    usage = UsageLog(tmp_path)
+    usage.record("jarvis", 1, "ok")
+    with usage.path.open("ab") as file:
+        file.write(b'{"component": "jar')
+    usage.record("friday", 2, "ok")
+    assert [entry["component"] for entry in usage.read()] == ["jarvis", "friday"]
+
+
 def test_default_clock_has_timezone(tmp_path: Path) -> None:
     entry = UsageLog(tmp_path).record("jarvis", 0, "ok")
     assert datetime.fromisoformat(str(entry["time"])).tzinfo is not None

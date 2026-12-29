@@ -1,4 +1,4 @@
-"""Bot Telegram (`jarvis telegram`): komendy, rozmowa, głosówki i Inbox, tylko dla właściciela."""
+"""Bot Telegram (`jarvis telegram`): rozmowa, Inbox i powiadomienia, tylko dla właściciela."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from aiohttp import ClientError as HttpError
 from jarvis.client import ClientError
 from jarvis.session import SessionIdle
 from jarvis.telegram_base import in_thread, split_message
+from jarvis.telegram_events import RunNotifier
 from jarvis.telegram_inbox import InboxAction, InboxPanel
 from jarvis.voice.stt import SttError
 from jarvis.voice.tts import NoSpeechError, TtsError
@@ -272,7 +273,7 @@ async def poll(
 ) -> None:
     """Odbieraj wiadomości przez long polling aż do zatrzymania; na końcu zamknij sesję bota.
 
-    `watch` działa w tle przez cały ten czas (wysyłanie nowych propozycji).
+    `watch` działa w tle przez cały ten czas (wysyłanie propozycji i wyników zadań).
     """
     async with bot:
         await bot.delete_webhook()  # z ustawionym webhookiem getUpdates nie działa
@@ -290,12 +291,14 @@ def run_bot(
     idle: SessionIdle,
     voice: VoiceMessages,
     inbox: InboxPanel,
+    notifier: RunNotifier,
     session: BaseSession | None = None,
 ) -> None:
     """Uruchom bota do Ctrl+C. `session` podmienia połączenie z Telegramem w testach.
 
     `chat` wysyła wiadomość do usługi Jarvisa, `idle` wygasza rozmowę po przerwie,
-    `voice` zamienia głosówki na tekst i odwrotnie, a `inbox` obsługuje propozycje.
+    `voice` zamienia głosówki na tekst i odwrotnie, `inbox` obsługuje propozycje,
+    a `notifier` wysyła wyniki zadań.
 
     Błędy startu zamienia na `TelegramBotError`; ich oryginalna treść jest pomijana.
     """
@@ -303,7 +306,13 @@ def run_bot(
     try:
         bot = Bot(token, session=session)
         dispatcher = build_dispatcher(allowed_user_id, Conversation(idle=idle), chat, voice, inbox)
-        asyncio.run(poll(bot, dispatcher, lambda: inbox.watch(bot, allowed_user_id)))
+
+        async def watch() -> None:
+            await asyncio.gather(
+                inbox.watch(bot, allowed_user_id), notifier.watch(bot, allowed_user_id)
+            )
+
+        asyncio.run(poll(bot, dispatcher, watch))
     except (TokenValidationError, TelegramUnauthorizedError):
         raise TelegramBotError(BAD_TOKEN_TEXT) from None
     except TelegramNetworkError:

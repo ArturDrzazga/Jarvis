@@ -21,6 +21,7 @@ from jarvis import api
 from jarvis.api import TOKEN_HEADER, build_app, create_app
 from jarvis.config import Settings, load_settings
 from jarvis.engine import Reply
+from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunResult
 from jarvis.inbox import InboxStore
 from jarvis.tasks import TaskStore
@@ -93,7 +94,9 @@ def client(
     engine: FakeEngine, runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
 ) -> Iterator[TestClient]:
     # `with`: jedna pętla zdarzeń na cały test, więc praca w tle trwa po odpowiedzi
-    with TestClient(create_app(engine, runner, store, inbox, usage, TOKEN)) as test_client:
+    with TestClient(
+        create_app(engine, runner, store, inbox, usage, EventLog(usage.path.parent), TOKEN)
+    ) as test_client:
         yield test_client
 
 
@@ -128,6 +131,7 @@ PROTECTED = [
     ("get", "/usage"),
     ("post", "/tasks/T-0001/run"),
     ("get", "/runner"),
+    ("get", "/events"),
     ("post", "/tasks/T-0001/unblock"),
     ("get", "/inbox"),
     ("get", "/inbox/P-0001"),
@@ -160,7 +164,7 @@ def test_empty_token_rejected_at_build(
     runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
 ) -> None:
     with pytest.raises(ValueError):
-        create_app(FakeEngine(), runner, store, inbox, usage, "")
+        create_app(FakeEngine(), runner, store, inbox, usage, EventLog(usage.path.parent), "")
 
 
 # --- /chat ---
@@ -182,7 +186,11 @@ def test_chat_passes_error_outcome(
     runner: FridayRunner, store: TaskStore, inbox: InboxStore, usage: UsageLog
 ) -> None:
     reply = Reply(session_id=None, text="Wyczerpałem limit.", outcome="rate_limit")
-    client = TestClient(create_app(FakeEngine(reply), runner, store, inbox, usage, TOKEN))
+    client = TestClient(
+        create_app(
+            FakeEngine(reply), runner, store, inbox, usage, EventLog(usage.path.parent), TOKEN
+        )
+    )
     body = client.post("/chat", json={"message": "x"}, headers=AUTH).json()
     assert body == {"session_id": None, "text": "Wyczerpałem limit.", "outcome": "rate_limit"}
 
@@ -605,6 +613,42 @@ def test_chat_model_reaches_only_conversation_engine(
     assert models == {"friday": {None}, "reviewer": {None}}
 
 
+def test_events_list_finished_tasks(client: TestClient, store: TaskStore) -> None:
+    assert client.get("/events", headers=AUTH).json() == {"last": 0, "events": []}
+    for title in ("Pierwsze", "Drugie"):
+        client.post(f"/tasks/{_create(store, title)}/run", headers=AUTH)
+    _wait_until_idle(client)
+
+    reply = client.get("/events", params={"after": 1}, headers=AUTH).json()
+    assert reply["last"] == 2
+    [event] = reply["events"]
+    assert (event["id"], event["task_id"], event["title"]) == (2, "T-0002", "Drugie")
+    assert (event["status"], event["summary"]) == ("review", "Zrobione.")
+    assert client.get("/events", params={"after": -1}, headers=AUTH).status_code == 422
+
+
+def test_serve_reports_task_interrupted_by_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = TaskStore(tmp_path / "vault")
+    store.claim(_create(store))
+    settings = replace(_settings(tmp_path, TOKEN), vault_dir=tmp_path / "vault")
+    replies: list[dict[str, Any]] = []
+    monkeypatch.setattr(api, "ensure_subscription_only", lambda: None)
+    monkeypatch.setattr(api, "load_settings", lambda: settings)
+    monkeypatch.setattr(api, "setup_logging", lambda *args: None)
+    monkeypatch.setattr(api, "ensure_port_free", lambda *args: None)
+    monkeypatch.setattr(
+        api.uvicorn,
+        "run",
+        lambda app, **kwargs: replies.append(TestClient(app).get("/events", headers=AUTH).json()),
+    )
+    api.serve()
+    [event] = replies[0]["events"]
+    assert (event["task_id"], event["status"]) == ("T-0001", "blocked")
+    assert event["summary"] == api.RESTART_TEXT
+
+
 def test_serve_checks_api_key_first(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse() -> None:
         raise SystemExit("klucz API")
@@ -660,6 +704,7 @@ def test_shutdown_cancels_running_task(tmp_path: Path) -> None:
         TaskStore(tmp_path / "vault"),
         InboxStore(tmp_path / "vault"),
         UsageLog(tmp_path),
+        EventLog(tmp_path),
         TOKEN,
     )
     config = uvicorn.Config(

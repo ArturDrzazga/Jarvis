@@ -41,6 +41,7 @@ from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient, Transien
 from jarvis.log import LOGGER_NAME, TELEGRAM_LOG_FILE_NAME, close_logging, setup_logging
 from jarvis.session import SessionIdle
 from jarvis.telegram_base import MESSAGE_LIMIT
+from jarvis.telegram_events import RunNotifier
 from jarvis.telegram_inbox import InboxPanel
 from jarvis.voice import tts
 from jarvis.voice.ogg import decode_ogg, encode_ogg
@@ -121,13 +122,23 @@ def _no_transcription(data: bytes) -> str:
 NO_VOICE = telegram.VoiceMessages(transcribe=_no_transcription)
 
 
-def no_inbox() -> InboxPanel:
-    """Inbox bez działającej usługi, dla testów, które go nie używają."""
+def no_service() -> JarvisClient:
+    """Klient usługi, która nie działa."""
 
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("brak")
 
-    return InboxPanel(JarvisClient("http://127.0.0.1:8765", "t", httpx.MockTransport(refuse)))
+    return JarvisClient("http://127.0.0.1:8765", "t", httpx.MockTransport(refuse))
+
+
+def no_inbox() -> InboxPanel:
+    """Inbox bez działającej usługi, dla testów, które go nie używają."""
+    return InboxPanel(no_service())
+
+
+def no_notifier() -> RunNotifier:
+    """Powiadomienia bez działającej usługi, dla testów, które ich nie używają."""
+    return RunNotifier(no_service(), Path("nieużywany"))
 
 
 async def no_watch() -> None:
@@ -694,7 +705,9 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
 
     session = FakeSession(respond)
     with pytest.raises(telegram.TelegramBotError) as raised:
-        telegram.run_bot(TOKEN, OWNER, no_chat, SessionIdle(), NO_VOICE, no_inbox(), session)
+        telegram.run_bot(
+            TOKEN, OWNER, no_chat, SessionIdle(), NO_VOICE, no_inbox(), no_notifier(), session
+        )
     assert text in str(raised.value)
     assert TOKEN not in str(raised.value)
     assert session.closed
@@ -703,7 +716,14 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
 def test_malformed_token_is_not_revealed() -> None:
     with pytest.raises(telegram.TelegramBotError) as raised:
         telegram.run_bot(
-            "zly-token", OWNER, no_chat, SessionIdle(), NO_VOICE, no_inbox(), FakeSession()
+            "zly-token",
+            OWNER,
+            no_chat,
+            SessionIdle(),
+            NO_VOICE,
+            no_inbox(),
+            no_notifier(),
+            FakeSession(),
         )
     assert str(raised.value) == telegram.BAD_TOKEN_TEXT
 
@@ -757,12 +777,13 @@ def test_command_starts_bot(install, tmp_path: Path) -> None:
     started = install()
     result = CliRunner().invoke(cli.app, ["telegram"])
     assert result.exit_code == 0, result.output
-    [(token, user_id, chat, idle, voice, inbox)] = started
+    [(token, user_id, chat, idle, voice, inbox, notifier)] = started
     assert (token, user_id) == (TOKEN, OWNER)
     assert chat.__func__ is JarvisClient.chat
     assert isinstance(idle, SessionIdle)
     assert voice.synthesize is None
     assert isinstance(inbox, InboxPanel)
+    assert isinstance(notifier, RunNotifier)
     assert (tmp_path / TELEGRAM_LOG_FILE_NAME).exists()
     assert TOKEN not in result.output
 

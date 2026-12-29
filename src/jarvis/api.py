@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.engine import ConversationEngine, Reply
+from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError
 from jarvis.guard import claude_settings_warnings, ensure_subscription_only
 from jarvis.inbox import (
@@ -32,7 +33,7 @@ from jarvis.inbox import (
 )
 from jarvis.log import setup_logging
 from jarvis.review import Reviewer
-from jarvis.runqueue import RunQueue, TaskRunner
+from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
 from jarvis.tasks import (
     STATUSES,
     InvalidTransitionError,
@@ -53,6 +54,8 @@ PORT_BUSY_TEXT = (
     "Nie można nasłuchiwać na {host}:{port} ({error}). "
     "Jarvis prawdopodobnie już działa albo port zajmuje inny program."
 )
+
+RESTART_TEXT = "Usługa została przerwana w trakcie pracy."
 
 # Tyle sekund po Ctrl+C mają trwające żądania (np. `/chat`); potem są anulowane. Zadanie Fridaya
 # w tle przerywa dopiero `RunQueue.close`, które daje mu status `blocked`.
@@ -90,12 +93,16 @@ def create_app(
     store: TaskStore,
     inbox: InboxStore,
     usage: UsageLog,
+    events: EventLog,
     token: str,
 ) -> FastAPI:
     """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
     if not token:
         raise ValueError("Token usługi nie może być pusty.")
-    queue = RunQueue(runner)
+    queue = RunQueue(
+        runner,
+        on_finish=lambda run: events.record_run(store, run.task_id, run.outcome, run.text),
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -109,7 +116,7 @@ def create_app(
         """Sprawdzenie, czy usługa działa (bez tokenu)."""
         return {"status": "ok"}
 
-    app.include_router(_protected_router(engine, queue, store, inbox, usage, token))
+    app.include_router(_protected_router(engine, queue, store, inbox, usage, events, token))
     return app
 
 
@@ -119,6 +126,7 @@ def _protected_router(
     store: TaskStore,
     inbox: InboxStore,
     usage: UsageLog,
+    events: EventLog,
     token: str,
 ) -> APIRouter:
     """Endpointy wymagające tokenu."""
@@ -165,6 +173,11 @@ def _protected_router(
     async def runner_state() -> dict[str, Any]:
         """Bieżące zadanie Fridaya, czas trwania, kolejka i ostatnie wyniki."""
         return queue.state()
+
+    @router.get("/events")
+    async def list_events(after: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
+        """Zakończone zadania o `id` większym niż `after` i `id` ostatniego zdarzenia."""
+        return {"last": events.last_id, "events": events.after(after)}
 
     @router.post("/tasks/{task_id}/unblock")
     def unblock_task(task_id: str) -> dict[str, Any]:
@@ -346,7 +359,8 @@ def build_app(settings: Settings) -> FastAPI:
         reviewer=reviewer,
         branch=settings.friday_branch,
     )
-    return create_app(engine, runner, store, inbox, usage, settings.local_token)
+    events = EventLog(settings.log_dir)
+    return create_app(engine, runner, store, inbox, usage, events, settings.local_token)
 
 
 def ensure_port_free(host: str, port: int) -> None:
@@ -379,8 +393,10 @@ def serve() -> None:
     for warning in claude_settings_warnings():
         logger.warning(warning)
         print(f"Ostrzeżenie: {warning}", file=sys.stderr)
-    for task_id in TaskStore(settings.vault_dir).recover_abandoned():
+    store, events = TaskStore(settings.vault_dir), EventLog(settings.log_dir)
+    for task_id in store.recover_abandoned():
         logger.warning("Zadanie %s przerwał restart usługi; status: blocked", task_id)
+        events.record_run(store, task_id, OUTCOME_INTERRUPTED, RESTART_TEXT)
     uvicorn.run(
         app,
         host=settings.host,
