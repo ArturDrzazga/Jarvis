@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from jarvis.notes import list_notes, read_note
+from jarvis.notes import UNSAFE_CHARS, is_utf16, list_notes, read_note
 from jarvis.profile import PROFILE_DIR
 from jarvis.secret_filter import SecretFilter
 
@@ -60,13 +60,16 @@ class Memory:
     def remember(self, text: str) -> str:
         """Dopisz datowaną notatkę w jednej linii i zwróć ją; wcześniejsza treść zostaje.
 
-        Rzuca `ValueError`, gdy tekst jest pusty, za długi albo zawiera sekret.
+        Rzuca `ValueError`, gdy tekst jest pusty, za długi, zawiera sekret lub niedozwolone
+        znaki albo plik jest w UTF-16 (dopisanie UTF-8 uczyniłoby go nieczytelnym).
         """
         note = " ".join(text.split())
         if not note:
             raise ValueError("Treść notatki nie może być pusta.")
         if len(note) > NOTE_LIMIT_CHARS:
             raise ValueError(f"Notatka może mieć najwyżej {NOTE_LIMIT_CHARS} znaków. Skróć ją.")
+        if UNSAFE_CHARS.search(note):
+            raise ValueError("Notatka zawiera niedozwolone znaki.")
         if self._secrets.clean(text) != text or self._secrets.clean(note) != note:
             raise ValueError(
                 "Notatka wygląda na zawierającą hasło lub klucz, więc jej nie zapisuję."
@@ -74,6 +77,8 @@ class Memory:
         entry = f"- {self._clock().date().isoformat()}: {note}"
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            if self.path.exists() and is_utf16(self.path):
+                raise ValueError(f"Plik {MEMORY_FILE} nie jest zapisany w UTF-8.")
             _append_line(self.path, entry)
         return entry
 

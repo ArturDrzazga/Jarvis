@@ -95,3 +95,11 @@ def test_unreadable_note_is_skipped(
     reader = ProfileReader(tmp_path)
     assert (reader.read(), reader.prompt_preferences()) == ("", "")
     assert "Preferencje.md" in caplog.text
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8"])
+def test_preferences_never_contain_nul(tmp_path: Path, folder: Path, encoding: str) -> None:
+    (folder / "Preferencje.md").write_bytes("Lubię\x00 góry.\r\nI morze.".encode(encoding))
+    reader = ProfileReader(tmp_path)
+    assert reader.prompt_preferences() == "Lubię góry.\nI morze."
+    assert reader.read() == "### Preferencje.md\n\nLubię góry.\nI morze."

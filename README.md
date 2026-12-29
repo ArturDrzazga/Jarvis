@@ -13,7 +13,7 @@ klienci (CLI, głos, Telegram)
         │  HTTP, tylko 127.0.0.1, token w nagłówku
         ▼
 usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
-        │                ──► vault: zadania, Inbox, raporty
+        │                ──► vault: zadania, Inbox, raporty, pamięć
         └──► runner Fridaya (Agent SDK, katalog roboczy repo) ──► recenzent
 ```
 
@@ -197,6 +197,43 @@ z tego miesiąca nie znika. Usuwane są tylko pliki o nazwie `YYYY-MM-DD.md`. Tw
 „Rozmowy” trafiają do źródeł raportu miesięcznego, a raport z dopiskami w innym miejscu nie jest
 usuwany (wpis w `jarvis.log`). Raporty miesięczne zostają na zawsze.
 
+## Pamięć, profil i preferencje
+
+Jarvis pamięta ustalenia między rozmowami w zwykłych notatkach w vaulcie. Możesz je czytać i
+poprawiać w Obsidianie.
+
+| Miejsce w vaulcie | Co zawiera | Kto zapisuje |
+|---|---|---|
+| `10 Profil/` | informacje o Tobie; `Preferencje.md` to Twoje preferencje | tylko Ty |
+| `50 Agenci/Jarvis/pamiec.md` | datowane notatki, po jednej w linii | Jarvis dopisuje |
+| `40 Decyzje/` | decyzje z rozmów, każda w osobnym pliku `RRRR-MM-DD <tytuł>.md` | Jarvis tworzy, istniejących nie zmienia |
+| `50 Agenci/Jarvis/preferencje.md` | jak Jarvis ma się zachowywać, np. długość odpowiedzi | Jarvis na Twoją prośbę |
+
+- **Pamięć.** „Zapamiętaj, że…” dopisuje notatkę. Jarvis zapisuje też trwałe informacje, które
+  podajesz o sobie, i mówi o tym. Usunąć lub poprawić wpis możesz tylko ręcznie.
+- **Wyszukiwanie.** Pytany o wcześniejsze ustalenia Jarvis przeszukuje `50 Agenci/Jarvis/`,
+  `40 Decyzje/`, `30 Raporty/Miesięczne/` i `10 Profil/`, bez wywołania modelu. Porównuje początki
+  słów, więc niektórych odmienionych form nie znajdzie.
+- **Decyzje.** Powstają, gdy podejmujesz decyzję w rozmowie. Wymagany jest szablon
+  `90 Szablony/decyzja.md` z sekcjami `## Polecenie`, `## Decyzja` i `## Uzasadnienie`; bez niego nie
+  zapisze się ani decyzja, ani zmiana preferencji.
+- **Profil.** `Preferencje.md` poniżej 2 KB trafia do każdej rozmowy. Resztę profilu Jarvis czyta w
+  razie potrzeby, najwyżej 20 000 znaków.
+- **Preferencje Jarvisa.** „Od teraz odpowiadaj krócej” dodaje, zmienia lub usuwa jedną preferencję i
+  zapisuje decyzję. Zmiana działa od następnej wiadomości.
+
+Jeśli edytujesz `preferencje.md` ręcznie:
+
+- Jedna preferencja to jedna linia. Z wpisu wieloliniowego rozmowa zmieni lub usunie tylko jedną.
+- Plik musi mieć mniej niż 2 KB. Większy jest w całości pomijany (wpis w `jarvis.log`) i trzeba go
+  skrócić ręcznie.
+- Bardzo długą linię (ok. 1000 znaków) albo tekst podobny do hasła usuniesz tylko ręcznie.
+
+Tekstu, który wygląda na hasło lub klucz, Jarvis nie zapisuje, ale hasła podanego zwykłym zdaniem może
+nie rozpoznać. O tym, kiedy coś zapisać, decyduje model według zasad z promptu. Jeśli masz własny
+`private/prompts/jarvis.md`, dopisz w nim te zasady, bo zastępuje on prompt domyślny. Przeczytane
+notatki trafiają do modelu, a w odpowiedzi także do Telegrama, jeśli tam rozmawiasz.
+
 ## Głos
 
 Najpierw pobierz głos Piper (raz):
@@ -301,7 +338,8 @@ wiadomości na minutę, a kolejne czekają. Rozmowy przechodzą przez serwery Te
 ## Bezpieczeństwo
 
 - Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
-- Jarvis ma dostęp tylko do wyszukiwania w internecie i własnych narzędzi do zadań.
+- Jarvis ma dostęp tylko do internetu (wyszukiwanie i czytanie stron) oraz własnych narzędzi do
+  zadań, propozycji, profilu, pamięci, decyzji i preferencji. Profilu nie może zmienić.
 - Friday edytuje pliki tylko w swoim katalogu roboczym (Edit i Write poza nim są odrzucane) oraz
   uruchamia testy i `ruff`. Nie może robić `git push`, przepisywać historii ani zmieniać gałęzi.
   Commit robi kod Jarvisa dopiero po zatwierdzeniu przez recenzenta.

@@ -1,5 +1,6 @@
 """Testy pamięci Jarvisa: zapis, wyszukiwanie i ograniczenie folderów."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -132,3 +133,27 @@ def test_recall_requires_words(memory: Memory, query: str) -> None:
 def test_recall_accepts_only_short_words(memory: Memory, tmp_path: Path) -> None:
     write(tmp_path, "40 Decyzje/a.md", "Bez AI.")
     assert sources(memory, "AI") == ["40 Decyzje/a.md"]
+
+
+@pytest.mark.parametrize("text", ["Lubię\x00góry", "Lubię góry \ud83d"])
+def test_remember_refuses_unsafe_characters(memory: Memory, tmp_path: Path, text: str) -> None:
+    with pytest.raises(ValueError, match="niedozwolone znaki"):
+        memory.remember(text)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_utf16_memory_is_searched_but_not_mixed_with_utf8(memory: Memory, tmp_path: Path) -> None:
+    write(tmp_path, MEMORY_PATH, "")
+    content = "- 2026-12-01: Lubię góry.".encode("utf-16")
+    (tmp_path / MEMORY_PATH).write_bytes(content)
+    with pytest.raises(ValueError, match="UTF-8"):
+        memory.remember("Lubię morze.")
+    assert (tmp_path / MEMORY_PATH).read_bytes() == content
+    assert sources(memory, "góry") == [MEMORY_PATH]
+
+
+def test_concurrent_notes_are_all_kept(memory: Memory) -> None:
+    with ThreadPoolExecutor(8) as pool:
+        entries = list(pool.map(lambda number: memory.remember(f"Wpis {number}"), range(40)))
+    lines = memory.path.read_text(encoding="utf-8").splitlines()
+    assert sorted(lines[2:]) == sorted(entries)

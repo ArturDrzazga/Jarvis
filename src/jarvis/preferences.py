@@ -12,7 +12,7 @@ from pathlib import Path
 
 from jarvis.decisions import Decision, DecisionLog
 from jarvis.memory import JARVIS_DIR
-from jarvis.notes import is_note, read_note
+from jarvis.notes import UNSAFE_CHARS, is_note, read_note
 from jarvis.secret_filter import SecretFilter
 
 PREFERENCES_FILE = "preferencje.md"
@@ -74,6 +74,8 @@ class JarvisPreferences:
         new, old = _line(change.text), _line(change.replaces)
         if len(new) > PREFERENCE_LIMIT_CHARS:
             raise ValueError(f"Preferencja może mieć najwyżej {PREFERENCE_LIMIT_CHARS} znaków.")
+        if UNSAFE_CHARS.search(new):
+            raise ValueError("Preferencja zawiera niedozwolone znaki.")
         if self._secrets.clean(change.text) != change.text or self._secrets.clean(new) != new:
             raise ValueError("Preferencja wygląda na hasło lub klucz, więc jej nie zapisuję.")
         with self._lock:

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import logging
+import re
 from pathlib import Path
+
+# Znaki sterujące poza tabulatorem i końcem linii oraz połówki znaków (np. ucięte emoji).
+# NUL w prompcie nie pozwala uruchomić Claude, a połówki nie da się zapisać w UTF-8.
+UNSAFE_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +25,20 @@ def is_note(path: Path, folder: Path) -> bool:
     return not hidden and path.is_file() and path.resolve().is_relative_to(folder.resolve())
 
 
+def is_utf16(path: Path) -> bool:
+    """Czy plik ma znacznik UTF-16 (tak zapisuje np. `>` w Windows PowerShell)."""
+    with path.open("rb") as file:
+        return file.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+
+
 def read_note(path: Path) -> str:
-    """Treść notatki; nieczytelny plik daje pusty tekst i ostrzeżenie, a rozmowa działa dalej."""
+    """Treść notatki (UTF-8 lub UTF-16) bez znaków z `UNSAFE_CHARS`.
+
+    Nieczytelny plik daje pusty tekst i ostrzeżenie, a rozmowa działa dalej.
+    """
     try:
-        return path.read_text(encoding="utf-8-sig", errors="replace").strip()
+        encoding = "utf-16" if is_utf16(path) else "utf-8-sig"
+        return UNSAFE_CHARS.sub("", path.read_text(encoding=encoding, errors="replace")).strip()
     except OSError as error:
         logger.warning("Nie można odczytać notatki %s: %s", path.name, error)
         return ""

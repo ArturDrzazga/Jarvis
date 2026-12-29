@@ -13,6 +13,7 @@ import yaml
 
 from jarvis.frontmatter import split_frontmatter
 from jarvis.memory import DECISIONS_DIR
+from jarvis.notes import UNSAFE_CHARS
 from jarvis.secret_filter import SecretFilter
 
 TEMPLATE_PATH = "90 Szablony/decyzja.md"
@@ -77,6 +78,8 @@ class DecisionLog:
             raise ValueError(f"{name}: treść nie może być pusta.")
         if len(line) > limit:
             raise ValueError(f"{name}: najwyżej {limit} znaków. Skróć tekst.")
+        if UNSAFE_CHARS.search(line):
+            raise ValueError(f"{name}: tekst zawiera niedozwolone znaki.")
         if self._secrets.clean(text) != text or self._secrets.clean(line) != line:
             raise ValueError(f"{name}: tekst wygląda na hasło lub klucz, więc go nie zapisuję.")
         return line
@@ -108,13 +111,21 @@ def _file_title(title: str) -> str:
 
 
 def _write_new(folder: Path, name: str, text: str) -> Path:
-    """Zapisz nowy plik; przy zajętej nazwie dodaj numer, np. `nazwa (2).md`."""
+    """Zapisz nowy plik; przy zajętej nazwie dodaj numer, np. `nazwa (2).md`.
+
+    Po nieudanym zapisie nie zostaje pusty ani ucięty plik.
+    """
     for number in count(1):
         path = folder / (f"{name}.md" if number == 1 else f"{name} ({number}).md")
         try:
-            with path.open("x", encoding="utf-8", newline="\n") as file:
-                file.write(text)
+            file = path.open("x", encoding="utf-8", newline="\n")
         except FileExistsError:
             continue
+        try:
+            with file:
+                file.write(text)
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
         return path
     raise AssertionError("nieosiągalne")

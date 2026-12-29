@@ -1,6 +1,6 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5 i 3. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3 i 4. Punkty z ✅ są naprawione (w nawiasie numer zadania),
 a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
@@ -169,3 +169,22 @@ Do zrobienia:
   ostrzeżenie z listą takich dni.
 - **Zepsuta sesja w Telegramie (`telegram.py`).** Gdy wznowienie rozmowy stale kończy się błędem
   modelu, pomaga dopiero `/nowa` albo przerwa z `JARVIS_SESSION_IDLE_MIN`.
+
+# Faza 4: pamięć
+
+Z przeglądu fazy 4 (zadanie 20.2). Uwagę krytyczną naprawiono w tym samym zadaniu:
+
+- Znak NUL w `Preferencje.md` lub `preferencje.md` (np. plik zapisany w UTF-16) trafiał do promptu i
+  Claude nie dawał się uruchomić, więc każda wiadomość kończyła się błędem. Teraz UTF-16 jest
+  odczytywany, a znaki sterujące są pomijane i nie da się ich zapisać przez rozmowę.
+
+Przy okazji: nieudany zapis decyzji nie zostawia pustego pliku, a `remember` nie dopisuje do pliku
+w UTF-16.
+
+Do zrobienia:
+
+- **Usuwanie nietypowych preferencji (`preferences.py`).** Stara treść trafia do notatki decyzji, więc
+  przez rozmowę nie da się usunąć wpisu podobnego do hasła ani linii o długości ok. 1000 znaków.
+  Z wpisu wieloliniowego znika tylko jedna linia.
+- **`recall` blokuje usługę (`memory.py`, `tools.py`).** Wyszukiwanie jest synchroniczne. Przy
+  notatce ok. 2 MB trwa ponad sekundę i w tym czasie API nie odpowiada.

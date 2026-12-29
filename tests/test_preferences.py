@@ -1,6 +1,7 @@
 """Testy preferencji Jarvisa zmienianych przez rozmowę."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -156,3 +157,31 @@ def test_unreadable_file_is_never_overwritten(vault: Path) -> None:
         preferences(vault).update(PreferenceChange("r", "Żartuj."))
     assert path.read_bytes() == b"- \xb3adnie\n"
     assert decisions(vault) == []
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-8"])
+def test_prompt_never_contains_nul(vault: Path, encoding: str) -> None:
+    path = write(vault, "")
+    path.write_bytes("- Mów\x00 krótko.\r\n- Bez emoji.".encode(encoding))
+    prompt = preferences(vault).prompt_text()
+    assert "\x00" not in prompt
+    assert "- Bez emoji." in prompt
+
+
+@pytest.mark.parametrize("text", ["Mów\x00krótko", "Mów\x1bkrótko", "Mów krótko \ud83d"])
+def test_update_refuses_unsafe_characters(vault: Path, text: str) -> None:
+    path = write(vault, MANUAL)
+    for change in (PreferenceChange("Mów krócej.", text), PreferenceChange(text, "Mów krótko.")):
+        with pytest.raises(ValueError, match="niedozwolone znaki"):
+            preferences(vault).update(change)
+    assert path.read_text(encoding="utf-8") == MANUAL
+    assert decisions(vault) == []
+
+
+def test_concurrent_updates_are_all_kept(vault: Path) -> None:
+    prefs = preferences(vault)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: prefs.update(PreferenceChange("Tak.", f"Zasada {n}")), range(20)))
+    lines = prefs.prompt_text().splitlines()
+    assert sorted(lines[2:]) == sorted(f"- Zasada {n}" for n in range(20))
+    assert len(decisions(vault)) == 20

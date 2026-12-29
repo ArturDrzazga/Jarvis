@@ -1,7 +1,11 @@
 """Testy zapisu decyzji w `40 Decyzje/` według szablonu z vaulta."""
 
+import io
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -141,3 +145,38 @@ def test_record_requires_template(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         log(tmp_path).record(DECISION)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("char", ["\x00", "\ud83d"])
+def test_unsafe_characters_leave_no_file(vault: Path, char: str) -> None:
+    with pytest.raises(ValueError, match="niedozwolone znaki"):
+        log(vault).record(replace(DECISION, decision=f"SQLite {char}"))
+    assert not (vault / "40 Decyzje").exists()
+
+
+def test_failed_write_leaves_no_file(vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class FullDisk(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+    real_open = Path.open
+
+    def open_full(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        file = real_open(path, mode, *args, **kwargs)
+        if mode != "x":
+            return file
+        file.close()
+        return FullDisk()
+
+    monkeypatch.setattr(Path, "open", open_full)
+    with pytest.raises(OSError, match="No space left"):
+        log(vault).record(DECISION)
+    assert list((vault / "40 Decyzje").iterdir()) == []
+
+
+def test_concurrent_decisions_get_separate_files(vault: Path) -> None:
+    decisions = log(vault)
+    with ThreadPoolExecutor(8) as pool:
+        paths = list(pool.map(lambda _: decisions.record(DECISION), range(20)))
+    assert len(set(paths)) == 20
+    assert all("Używamy SQLite." in path.read_text(encoding="utf-8") for path in paths)
