@@ -7,9 +7,10 @@ import secrets
 import socket
 import sys
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 from typing import Annotated, Any, Protocol
 
 import uvicorn
@@ -34,7 +35,8 @@ from jarvis.inbox import (
     parse_task_draft,
 )
 from jarvis.log import setup_logging
-from jarvis.reports import DailyReporter, ReportError, ReportRefusedError
+from jarvis.report_base import ReportError, ReportRefusedError
+from jarvis.reports import DailyReporter
 from jarvis.review import Reviewer
 from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
 from jarvis.secret_filter import SecretFilter
@@ -96,6 +98,12 @@ class DailyReportRequest(BaseModel):
     """Dzień raportu; bez niego raport jest za dziś."""
 
     day: date | None = None
+
+
+class MonthlyReportRequest(BaseModel):
+    """Miesiąc raportu `YYYY-MM`; bez niego raport jest za poprzedni miesiąc."""
+
+    month: str | None = Field(default=None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 
 
 def create_app(
@@ -246,15 +254,24 @@ def _protected_router(
     @router.post("/reports/daily")
     async def daily_report(request: DailyReportRequest) -> dict[str, str]:
         """Zapisz raport dzienny w vaulcie i podaj jego ścieżkę."""
-        try:
-            path = await reports.generate(request.day)
-        except ReportRefusedError as exc:
-            raise HTTPException(409, str(exc)) from None
-        except ReportError as exc:
-            raise HTTPException(503, str(exc)) from None
-        return {"path": str(path)}
+        return await _report_call(reports.generate(request.day))
+
+    @router.post("/reports/monthly")
+    async def monthly_report(request: MonthlyReportRequest) -> dict[str, str]:
+        """Zapisz raport miesięczny w vaulcie i podaj jego ścieżkę."""
+        return await _report_call(reports.monthly.generate(request.month))
 
     return router
+
+
+async def _report_call(report: Awaitable[Path]) -> dict[str, str]:
+    """Ścieżka gotowego raportu; odmowa → 409, błąd modelu → 503."""
+    try:
+        return {"path": str(await report)}
+    except ReportRefusedError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ReportError as exc:
+        raise HTTPException(503, str(exc)) from None
 
 
 def _store_call(method: Any, arg: str | None) -> Any:

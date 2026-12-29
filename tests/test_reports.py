@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 
 from jarvis.api import TOKEN_HEADER, create_app
 from jarvis.conversations import ConversationLog
-from jarvis.reports import DailyReporter, ReportError, ReportRefusedError
+from jarvis.report_base import ReportError, ReportRefusedError
+from jarvis.reports import DailyReporter
 from jarvis.secret_filter import HIDDEN, SecretFilter
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
@@ -161,6 +162,14 @@ def test_secrets_reach_neither_model_nor_report(setup: Setup) -> None:
     assert SECRET not in text
     assert "abc123" not in text
     assert text.count(HIDDEN) == 2
+
+
+def test_secret_in_heading_line_is_hidden_whole(setup: Setup) -> None:
+    setup.talk()
+    setup.model.result = "## FOO_BAR=abc def ghi"
+    text = setup.generate()
+    assert f"FOO_BAR={HIDDEN}\n" in text
+    assert "ghi" not in text
 
 
 def test_headings_in_summary_do_not_split_sections(setup: Setup) -> None:

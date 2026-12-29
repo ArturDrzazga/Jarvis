@@ -152,6 +152,7 @@ PROTECTED = [
     ("post", "/inbox/P-0001/approve"),
     ("post", "/inbox/P-0001/reject"),
     ("post", "/reports/daily"),
+    ("post", "/reports/monthly"),
 ]
 
 

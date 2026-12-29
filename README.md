@@ -134,6 +134,8 @@ uv run jarvis run T-0001                                      # przekaż zadanie
 uv run jarvis usage                                           # licznik wywołań modelu
 uv run jarvis report daily                                    # raport dzienny za dziś
 uv run jarvis report daily --date 2026-12-28                  # raport za wybrany dzień
+uv run jarvis report monthly                                  # raport za poprzedni miesiąc
+uv run jarvis report monthly --month 2026-12                  # raport za wybrany miesiąc
 ```
 
 Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
@@ -156,6 +158,16 @@ zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unbl
 Dzień bez rozmów daje same liczby, bez wywołania modelu. Ponowna komenda zastępuje raport z tego
 dnia, także Twoje poprawki w pliku. Tokeny, klucze i wpisy w stylu `.env` są zastępowane tekstem
 `[ukryto]`.
+
+`jarvis report monthly` zapisuje `30 Raporty/Miesięczne/YYYY-MM.md` z sekcjami Decyzje, Ustalenia,
+Preferencje i Otwarte sprawy, najwyżej 600 słów. Źródłem są streszczenia rozmów z raportów
+dziennych. Pole `dni` na początku pliku mówi, które dni i w jakiej wersji są ujęte; nie zmieniaj
+go. Ponowna komenda zastępuje raport.
+
+**Stare raporty dzienne są usuwane bez pytania.** Po każdym raporcie dziennym w `Dzienne/` zostaje
+30 najnowszych. Najpierw powstaje raport miesięczny, który je ujmuje; jeśli się nie uda, nic
+z tego miesiąca nie znika. Usuwane są tylko pliki o nazwie `YYYY-MM-DD.md`, także z Twoimi
+dopiskami. Raporty miesięczne zostają na zawsze.
 
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
 (szczegóły w [`docs/task-format.md`](docs/task-format.md)).

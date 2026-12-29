@@ -385,6 +385,18 @@ def report_daily(
     typer.echo(f"Zapisano raport: {result['path']}")
 
 
+@report_app.command("monthly")
+def report_monthly(
+    month: Annotated[
+        datetime | None,
+        typer.Option("--month", formats=["%Y-%m"], help="Miesiąc raportu; domyślnie poprzedni."),
+    ] = None,
+) -> None:
+    """Zapisz raport miesięczny na podstawie raportów dziennych."""
+    result = _call(lambda client: client.monthly_report(f"{month:%Y-%m}" if month else None))
+    typer.echo(f"Zapisano raport: {result['path']}")
+
+
 def _call[T](action: Callable[[JarvisClient], T]) -> T:
     """Wykonaj jedno wywołanie API; błąd → komunikat na stderr i kod wyjścia 1."""
     client = make_client()

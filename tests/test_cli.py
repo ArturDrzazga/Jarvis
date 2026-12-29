@@ -350,6 +350,7 @@ def _raise(exc: Exception) -> Handler:
         ["run", "T-0001"],
         ["usage"],
         ["report", "daily"],
+        ["report", "monthly"],
     ],
 )
 def test_service_down_message(runner, use_handler, args) -> None:
@@ -373,6 +374,23 @@ def test_report_daily(runner, use_handler, requests, args, day) -> None:
 def test_report_daily_rejects_bad_date(runner, use_handler, requests) -> None:
     use_handler(lambda r: httpx.Response(200, json={"path": "raport.md"}))
     result = runner.invoke(cli.app, ["report", "daily", "--date", "wczoraj"])
+    assert result.exit_code == 2
+    assert requests == []
+
+
+@pytest.mark.parametrize(("args", "month"), [([], None), (["--month", "2026-11"], "2026-11")])
+def test_report_monthly(runner, use_handler, requests, args, month) -> None:
+    use_handler(lambda r: httpx.Response(200, json={"path": "raport.md"}))
+    result = runner.invoke(cli.app, ["report", "monthly", *args])
+    assert result.exit_code == 0, result.output
+    assert "raport.md" in result.stdout
+    assert requests[0].url.path == "/reports/monthly"
+    assert _json(requests[0]) == {"month": month}
+
+
+def test_report_monthly_rejects_bad_month(runner, use_handler, requests) -> None:
+    use_handler(lambda r: httpx.Response(200, json={"path": "raport.md"}))
+    result = runner.invoke(cli.app, ["report", "monthly", "--month", "2026-13"])
     assert result.exit_code == 2
     assert requests == []
 

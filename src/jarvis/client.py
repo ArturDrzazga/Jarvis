@@ -100,6 +100,11 @@ class JarvisClient:
         """Zapisz raport dzienny za `day` (`YYYY-MM-DD`, domyślnie dziś): `{path}`."""
         return self._request("POST", "/reports/daily", json={"day": day}, timeout=CHAT_TIMEOUT)
 
+    def monthly_report(self, month: str | None = None) -> dict[str, Any]:
+        """Zapisz raport miesięczny za `month` (`YYYY-MM`, domyślnie poprzedni): `{path}`."""
+        body = {"month": month}
+        return self._request("POST", "/reports/monthly", json=body, timeout=CHAT_TIMEOUT)
+
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Wywołaj endpoint; błędy połączenia i HTTP zamień na `ClientError`.
 
