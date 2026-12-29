@@ -140,3 +140,6 @@ kolejki.
 - **Zdarzenia (`events.py`, `telegram_events.py`).** `events.jsonl` rośnie bez ograniczeń i jest w
   całości trzymany w pamięci usługi. Ręcznie zepsuty wpis z `id`, ale bez innych pól, zatrzyma
   wszystkie następne powiadomienia bota.
+- **Filtr sekretów (`secret_filter.py`).** Działa na wzorcach i znanych wartościach, więc nie
+  rozpozna sekretu opisanego słowami, zakodowanego (np. base64) ani rozbitego na części. Może też
+  ukryć zwykły tekst, np. przykład `NAZWA=wartość` w odpowiedzi o konfiguracji.

@@ -10,6 +10,7 @@ from typing import Any
 from aiogram import Bot
 
 from jarvis.client import JarvisClient
+from jarvis.secret_filter import SecretFilter
 from jarvis.telegram_base import in_thread, split_message
 
 CURSOR_FILE_NAME = "telegram_events.txt"
@@ -30,10 +31,14 @@ class RunNotifier:
 
     `cursor_path` przechowuje `id` ostatniego wysłanego zdarzenia. Bez tego pliku (pierwszy
     start) bot pomija dotychczasowe zdarzenia i powiadamia dopiero o nowych.
+    `secrets` czyści tekst, zanim zostanie skrócony do jednej wiadomości.
     """
 
-    def __init__(self, client: JarvisClient, cursor_path: Path) -> None:
+    def __init__(
+        self, client: JarvisClient, cursor_path: Path, secrets: SecretFilter | None = None
+    ) -> None:
         self._client = client
+        self._secrets = secrets or SecretFilter()
         self._cursor_path = cursor_path
         self._cursor = _read_cursor(cursor_path)
         self._last_problem: str | None = None
@@ -49,7 +54,7 @@ class RunNotifier:
         problem = None
         try:
             for event in await self._new_events():
-                await bot.send_message(chat_id, event_text(event))
+                await bot.send_message(chat_id, event_text(event, self._secrets))
                 self._remember(event["id"])
         except Exception as exc:  # żaden błąd nie może po cichu zakończyć powiadomień
             problem = type(exc).__name__
@@ -86,12 +91,12 @@ def _read_cursor(path: Path) -> int | None:
         return None
 
 
-def event_text(event: dict[str, Any]) -> str:
-    """Wiadomość o wyniku: status, tytuł i jedno zdanie."""
+def event_text(event: dict[str, Any], secrets: SecretFilter) -> str:
+    """Wiadomość o wyniku bez sekretów: status, tytuł i jedno zdanie."""
     if event["outcome"] == OUTCOME_REFUSED:
         header = REFUSED_HEADER
     else:
         header = STATUS_HEADERS.get(event["status"], OTHER_HEADER)
     title = f": {event['title']}" if event["title"] else ""
     text = f"{header.format(task_id=event['task_id'])}{title}\n{event['summary']}"
-    return split_message(text)[0]
+    return split_message(secrets.clean(text))[0]

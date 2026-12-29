@@ -260,3 +260,18 @@ def test_invalid_telegram_voice_reply_rejected(tmp_path: Path) -> None:
 def test_telegram_token_is_not_in_settings_repr(tmp_path: Path) -> None:
     settings = _load(tmp_path, TELEGRAM_BOT_TOKEN="123456:tajny")
     assert "tajny" not in repr(settings)
+
+
+def test_secret_values_come_from_env_file_and_secret_names(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "JARVIS_VAULT_DIR=C:/Jan Kowalski/vault\n"
+        "JARVIS_LOCAL_TOKEN=z-pliku\n"
+        "MOJE_HASLO=kot\n"
+        "JARVIS_STT_MODEL=small\n",
+        encoding="utf-8",
+    )
+    environ = {"JARVIS_LOCAL_TOKEN": "ze-srodowiska", "PATH": "C:/Windows/System32"}
+    settings = load_settings(environ=environ, env_file=env_file)
+    assert settings.secret_values == {"C:/Jan Kowalski/vault", "z-pliku", "ze-srodowiska"}
+    assert "z-pliku" not in repr(settings)

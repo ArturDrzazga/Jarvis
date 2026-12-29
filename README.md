@@ -247,6 +247,10 @@ Bot odpowiada wyłącznie właścicielowi w czacie prywatnym. Innych ignoruje, a
 `telegram.log` zostaje ich ID bez treści wiadomości. Uruchamiaj tylko jednego bota naraz: drugi
 proces z tym samym tokenem powoduje błędy `TelegramConflictError` w logu.
 
+Tokeny, klucze i wpisy w stylu `.env` bot zastępuje tekstem `[ukryto]`. Wysyła najwyżej 20
+wiadomości na minutę, a kolejne czekają. Rozmowy przechodzą przez serwery Telegrama; szczegóły:
+[`docs/telegram-security.md`](docs/telegram-security.md).
+
 ## Bezpieczeństwo
 
 - Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
@@ -277,4 +281,5 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
 - [`docs/live-test-2-5.md`](docs/live-test-2-5.md): test na żywo rozmowy, wymowy i `jarvis run`
 - [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
+- [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia

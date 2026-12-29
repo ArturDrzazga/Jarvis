@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,9 @@ DEFAULT_SESSION_IDLE_MIN = 30
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
 # Tylko aliasy objęte subskrypcją: `fable` i warianty `[1m]` mogą zużywać płatne kredyty.
 CHAT_MODELS = ("haiku", "sonnet", "opus")
+SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASS|HASLO|CREDENTIAL", re.IGNORECASE)
+MIN_SECRET_LENGTH = 4  # krótsza wartość ukrywałaby zwykłe słowa
+MIN_ENV_VALUE_LENGTH = 12  # tak samo dla pozostałych wartości, np. `small` albo `8765`
 
 
 class ConfigError(ValueError):
@@ -59,6 +63,7 @@ class Settings:
     telegram_bot_token: str | None = field(repr=False)
     telegram_allowed_user_id: int | None
     telegram_voice_reply: bool
+    secret_values: frozenset[str] = field(repr=False)
 
 
 def load_settings(
@@ -97,6 +102,7 @@ def load_settings(
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
         telegram_allowed_user_id=_telegram_user_id(values.get("TELEGRAM_ALLOWED_USER_ID")),
         telegram_voice_reply=_telegram_voice_reply(values.get("TELEGRAM_VOICE_REPLY")),
+        secret_values=_secret_values(environ if environ is not None else os.environ, env_file),
     )
 
 
@@ -123,12 +129,31 @@ def _private_dir(values: Mapping[str, str]) -> Path:
     return _path(values.get("JARVIS_PRIVATE_DIR") or DEFAULT_PRIVATE_DIR)
 
 
+def _secret_values(environ: Mapping[str, str], env_file: Path | None) -> frozenset[str]:
+    """Wartości, których nie wolno wysłać poza komputer: sekrety i dłuższe wpisy z `.env`.
+
+    Ze środowiska brane są tylko zmienne o nazwie sekretu, bo reszta (np. `PATH`) to nie `.env`.
+    """
+    entries = [*_read_env_file(env_file).items()]
+    entries += [(name, value) for name, value in environ.items() if SECRET_NAME.search(name)]
+    return frozenset(
+        value.strip()
+        for name, value in entries
+        if len(value.strip())
+        >= (MIN_SECRET_LENGTH if SECRET_NAME.search(name) else MIN_ENV_VALUE_LENGTH)
+    )
+
+
+def _read_env_file(env_file: Path | None) -> dict[str, str]:
+    """Zmienne z pliku `.env`, które mają wartość; brak pliku to pusty słownik."""
+    if env_file is None or not env_file.is_file():
+        return {}
+    return {k: v for k, v in dotenv_values(env_file).items() if v is not None}
+
+
 def _merge(environ: Mapping[str, str], env_file: Path | None) -> dict[str, str]:
     """Połącz wartości z pliku `.env` i środowiska; środowisko wygrywa."""
-    merged: dict[str, str] = {}
-    if env_file is not None and env_file.is_file():
-        merged.update({k: v for k, v in dotenv_values(env_file).items() if v is not None})
-    merged.update(environ)
+    merged = {**_read_env_file(env_file), **environ}
     return {k: v.strip() for k, v in merged.items()}
 
 

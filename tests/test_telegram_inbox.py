@@ -30,6 +30,7 @@ from jarvis.client import (
     JarvisClient,
     TransientError,
 )
+from jarvis.secret_filter import SecretFilter
 from jarvis.session import SessionIdle
 from jarvis.telegram_events import RunNotifier
 from jarvis.telegram_inbox import InboxPanel
@@ -446,6 +447,7 @@ def test_running_bot_sends_new_proposals_and_results(tmp_path: Path) -> None:
                 NO_VOICE,
                 InboxPanel(client),  # type: ignore[arg-type]
                 RunNotifier(client, cursor),  # type: ignore[arg-type]
+                SecretFilter(),
                 session,
             )
     finally:

@@ -15,6 +15,7 @@ from aiogram.exceptions import TelegramNetworkError
 
 from jarvis import runqueue, telegram_events
 from jarvis.client import SERVICE_DOWN_TEXT, JarvisClient, TransientError
+from jarvis.secret_filter import SecretFilter
 from jarvis.telegram_events import RunNotifier, event_text
 
 TOKEN = "123456:bardzo-tajny-token"
@@ -102,7 +103,7 @@ def _send_new(notifier: RunNotifier, session: FakeSession) -> list[str]:
     ],
 )
 def test_event_text(fields: dict[str, Any], text: str) -> None:
-    assert event_text(_event(**fields)) == text
+    assert event_text(_event(**fields), SecretFilter()) == text
 
 
 def test_refused_name_matches_the_service() -> None:
@@ -110,7 +111,7 @@ def test_refused_name_matches_the_service() -> None:
 
 
 def test_long_title_fits_in_one_message() -> None:
-    assert len(event_text(_event(title="ą" * 9000))) <= 4096
+    assert len(event_text(_event(title="ą" * 9000), SecretFilter())) <= 4096
 
 
 def test_each_result_is_sent_once_also_after_bot_restart(cursor: Path) -> None:

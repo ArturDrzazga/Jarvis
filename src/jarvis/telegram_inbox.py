@@ -12,6 +12,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from jarvis.client import ClientError, JarvisClient, TransientError
+from jarvis.secret_filter import SecretFilter
 from jarvis.telegram_base import MESSAGE_LIMIT, in_thread, split_message
 
 NO_PROPOSALS_TEXT = "Żadna propozycja nie czeka na decyzję."
@@ -36,10 +37,14 @@ class InboxAction(CallbackData, prefix="inbox"):
 
 
 class InboxPanel:
-    """Propozycje w czacie właściciela: wysyłanie nowych, `/inbox` i obsługa przycisków."""
+    """Propozycje w czacie właściciela: wysyłanie nowych, `/inbox` i obsługa przycisków.
 
-    def __init__(self, client: JarvisClient) -> None:
+    `secrets` czyści całą propozycję, zanim zostanie podzielona na wiadomości.
+    """
+
+    def __init__(self, client: JarvisClient, secrets: SecretFilter | None = None) -> None:
         self._client = client
+        self._secrets = secrets or SecretFilter()
         self._shown: set[str] = set()  # propozycje wysłane od startu bota
         self._deciding: set[str] = set()
         self._last_problem: str | None = None
@@ -94,6 +99,7 @@ class InboxPanel:
             await _acknowledge(query)  # od razu, zanim odpowie usługa
             await _edit(query, WORKING_TEXTS[data.action])
             result, pending = await self._execute(data)
+            result = self._secrets.clean(result)  # przed skróceniem w `_edit`
             keyboard = _keyboard(data.proposal_id) if pending else None
             if not await _edit(query, result, keyboard):
                 text = f"Propozycja {data.proposal_id}: {result}"
@@ -135,7 +141,7 @@ class InboxPanel:
         """Wyślij całą propozycję; przyciski ma ostatnia wiadomość."""
         proposal_id = proposal["id"]
         self._shown.add(proposal_id)  # przed wysłaniem: `/inbox` i `watch` działają równolegle
-        *first, last = split_message(_proposal_text(proposal), PROPOSAL_LIMIT)
+        *first, last = split_message(self._secrets.clean(_proposal_text(proposal)), PROPOSAL_LIMIT)
         try:
             for part in first:
                 await bot.send_message(chat_id, part)

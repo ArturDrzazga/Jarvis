@@ -19,9 +19,11 @@ from aiogram.utils.token import TokenValidationError
 from aiohttp import ClientError as HttpError
 
 from jarvis.client import ClientError
+from jarvis.secret_filter import SecretFilter
 from jarvis.session import SessionIdle
 from jarvis.telegram_base import in_thread, split_message
 from jarvis.telegram_events import RunNotifier
+from jarvis.telegram_guard import OutgoingGuard
 from jarvis.telegram_inbox import InboxAction, InboxPanel
 from jarvis.voice.stt import SttError
 from jarvis.voice.tts import NoSpeechError, TtsError
@@ -116,12 +118,12 @@ async def _typing(message: Message) -> AsyncIterator[None]:
 
 
 async def _answer(
-    message: Message, text: str, conversation: Conversation, chat: ChatCall
+    message: Message, text: str, conversation: Conversation, chat: ChatCall, secrets: SecretFilter
 ) -> str | None:
-    """Wyślij odpowiedź usługi i ją zwróć; błąd to krótki komunikat i `None`."""
+    """Wyślij odpowiedź usługi bez sekretów i ją zwróć; błąd to krótki komunikat i `None`."""
     try:
         async with _typing(message):
-            reply = await conversation.ask(chat, text)
+            reply = secrets.clean(await conversation.ask(chat, text))
     except ClientError as exc:
         logger.warning("Rozmowa nie powiodła się: %s", type(exc).__name__)
         await message.answer(str(exc))
@@ -196,8 +198,13 @@ def build_dispatcher(
     chat: ChatCall,
     voice: VoiceMessages,
     inbox: InboxPanel,
+    secrets: SecretFilter | None = None,
 ) -> Dispatcher:
-    """Komendy, rozmowa i przyciski; filtr przepuszcza tylko właściciela w czacie prywatnym."""
+    """Komendy, rozmowa i przyciski; filtr przepuszcza tylko właściciela w czacie prywatnym.
+
+    `secrets` czyści odpowiedzi Jarvisa; bez niego działają same wzorce sekretów.
+    """
+    secrets = secrets or SecretFilter()
     dispatcher = Dispatcher()
     dispatcher.update.outer_middleware(_owner_only(allowed_user_id))
 
@@ -230,13 +237,15 @@ def build_dispatcher(
     @dispatcher.message(F.text)
     async def talk(message: Message) -> None:
         async with conversation.lock:
-            await _answer(message, message.text or "", conversation, chat)
+            await _answer(message, message.text or "", conversation, chat, secrets)
 
     @dispatcher.message(F.voice)
     async def talk_by_voice(message: Message) -> None:
         async with conversation.lock:
             text = await _hear(message, voice)
-            reply = await _answer(message, text, conversation, chat) if text else None
+            if not text:
+                return
+            reply = await _answer(message, text, conversation, chat, secrets)
             if reply and voice.synthesize:
                 await _speak(message, reply, voice.synthesize)
 
@@ -292,20 +301,25 @@ def run_bot(
     voice: VoiceMessages,
     inbox: InboxPanel,
     notifier: RunNotifier,
+    secrets: SecretFilter,
     session: BaseSession | None = None,
 ) -> None:
     """Uruchom bota do Ctrl+C. `session` podmienia połączenie z Telegramem w testach.
 
     `chat` wysyła wiadomość do usługi Jarvisa, `idle` wygasza rozmowę po przerwie,
     `voice` zamienia głosówki na tekst i odwrotnie, `inbox` obsługuje propozycje,
-    a `notifier` wysyła wyniki zadań.
+    a `notifier` wysyła wyniki zadań. Wszystko, co bot wysyła, przechodzi przez `OutgoingGuard`
+    z filtrem `secrets`.
 
     Błędy startu zamienia na `TelegramBotError`; ich oryginalna treść jest pomijana.
     """
     redirect_library_logs()
     try:
         bot = Bot(token, session=session)
-        dispatcher = build_dispatcher(allowed_user_id, Conversation(idle=idle), chat, voice, inbox)
+        bot.session.middleware(OutgoingGuard(secrets))
+        dispatcher = build_dispatcher(
+            allowed_user_id, Conversation(idle=idle), chat, voice, inbox, secrets
+        )
 
         async def watch() -> None:
             await asyncio.gather(

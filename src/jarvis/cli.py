@@ -295,6 +295,7 @@ def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
 @app.command()
 def telegram() -> None:
     """Uruchom bota Telegram (osobny proces, działa do Ctrl+C)."""
+    from jarvis.secret_filter import SecretFilter
     from jarvis.telegram import TelegramBotError, run_bot  # import tu: ciężka biblioteka
     from jarvis.telegram_events import CURSOR_FILE_NAME, RunNotifier
     from jarvis.telegram_inbox import InboxPanel
@@ -306,6 +307,7 @@ def telegram() -> None:
             raise SystemExit(MISSING_TELEGRAM_TEXT)
         setup_logging(settings.log_dir, settings.log_level, file_name=TELEGRAM_LOG_FILE_NAME)
         _warn_if_service_down(client)
+        secrets = SecretFilter(settings.secret_values)
         typer.echo("Bot Telegram działa. Ctrl+C kończy.")
         run_bot(
             settings.telegram_bot_token,
@@ -313,8 +315,9 @@ def telegram() -> None:
             client.chat,
             SessionIdle(settings.session_idle_min),
             build_voice_messages(settings),
-            InboxPanel(client),
-            RunNotifier(client, settings.log_dir / CURSOR_FILE_NAME),
+            InboxPanel(client, secrets),
+            RunNotifier(client, settings.log_dir / CURSOR_FILE_NAME, secrets),
+            secrets,
         )
     except TelegramBotError as exc:
         _fail(exc)

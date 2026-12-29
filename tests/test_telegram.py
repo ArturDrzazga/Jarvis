@@ -39,6 +39,7 @@ from typer.testing import CliRunner
 from jarvis import cli, telegram
 from jarvis.client import SERVICE_DOWN_TEXT, ClientError, JarvisClient, TransientError
 from jarvis.log import LOGGER_NAME, TELEGRAM_LOG_FILE_NAME, close_logging, setup_logging
+from jarvis.secret_filter import HIDDEN, SecretFilter
 from jarvis.session import SessionIdle
 from jarvis.telegram_base import MESSAGE_LIMIT
 from jarvis.telegram_events import RunNotifier
@@ -706,7 +707,15 @@ def test_start_errors_are_readable_and_hide_token(error: type[Exception], text: 
     session = FakeSession(respond)
     with pytest.raises(telegram.TelegramBotError) as raised:
         telegram.run_bot(
-            TOKEN, OWNER, no_chat, SessionIdle(), NO_VOICE, no_inbox(), no_notifier(), session
+            TOKEN,
+            OWNER,
+            no_chat,
+            SessionIdle(),
+            NO_VOICE,
+            no_inbox(),
+            no_notifier(),
+            SecretFilter(),
+            session,
         )
     assert text in str(raised.value)
     assert TOKEN not in str(raised.value)
@@ -723,6 +732,7 @@ def test_malformed_token_is_not_revealed() -> None:
             NO_VOICE,
             no_inbox(),
             no_notifier(),
+            SecretFilter(),
             FakeSession(),
         )
     assert str(raised.value) == telegram.BAD_TOKEN_TEXT
@@ -763,6 +773,7 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., li
             stt_model="small",
             stt_device="cpu",
             telegram_voice_reply=False,
+            secret_values=frozenset({TOKEN}),
         )
         client = JarvisClient("http://127.0.0.1:8765", "t", httpx.MockTransport(handler))
         monkeypatch.setattr(cli, "make_client", lambda: client)
@@ -777,13 +788,14 @@ def test_command_starts_bot(install, tmp_path: Path) -> None:
     started = install()
     result = CliRunner().invoke(cli.app, ["telegram"])
     assert result.exit_code == 0, result.output
-    [(token, user_id, chat, idle, voice, inbox, notifier)] = started
+    [(token, user_id, chat, idle, voice, inbox, notifier, secrets)] = started
     assert (token, user_id) == (TOKEN, OWNER)
     assert chat.__func__ is JarvisClient.chat
     assert isinstance(idle, SessionIdle)
     assert voice.synthesize is None
     assert isinstance(inbox, InboxPanel)
     assert isinstance(notifier, RunNotifier)
+    assert secrets.clean(f"a {TOKEN} b") == f"a {HIDDEN} b"
     assert (tmp_path / TELEGRAM_LOG_FILE_NAME).exists()
     assert TOKEN not in result.output
 
