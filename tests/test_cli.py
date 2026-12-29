@@ -349,6 +349,7 @@ def _raise(exc: Exception) -> Handler:
         ["task", "unblock", "T-0001"],
         ["run", "T-0001"],
         ["usage"],
+        ["report", "daily"],
     ],
 )
 def test_service_down_message(runner, use_handler, args) -> None:
@@ -357,6 +358,23 @@ def test_service_down_message(runner, use_handler, args) -> None:
     assert result.exit_code == 1
     assert SERVICE_DOWN_TEXT in result.stderr
     assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize(("args", "day"), [([], None), (["--date", "2026-12-28"], "2026-12-28")])
+def test_report_daily(runner, use_handler, requests, args, day) -> None:
+    use_handler(lambda r: httpx.Response(200, json={"path": "raport.md"}))
+    result = runner.invoke(cli.app, ["report", "daily", *args])
+    assert result.exit_code == 0, result.output
+    assert "raport.md" in result.stdout
+    assert requests[0].url.path == "/reports/daily"
+    assert _json(requests[0]) == {"day": day}
+
+
+def test_report_daily_rejects_bad_date(runner, use_handler, requests) -> None:
+    use_handler(lambda r: httpx.Response(200, json={"path": "raport.md"}))
+    result = runner.invoke(cli.app, ["report", "daily", "--date", "wczoraj"])
+    assert result.exit_code == 2
+    assert requests == []
 
 
 def test_timeout_message(runner, use_handler) -> None:

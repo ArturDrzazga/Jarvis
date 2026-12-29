@@ -31,6 +31,7 @@ from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
 
 TOKEN = "sekretny-token"
+NO_REPORTS: Any = None  # raporty: test_reports.py
 AUTH = {TOKEN_HEADER: TOKEN}
 NOW = datetime(2026, 12, 22, 10, 30)
 
@@ -106,6 +107,7 @@ def client(
             usage,
             EventLog(usage.path.parent),
             ConversationLog(usage.path.parent),
+            NO_REPORTS,
             TOKEN,
         )
     ) as test_client:
@@ -149,6 +151,7 @@ PROTECTED = [
     ("get", "/inbox/P-0001"),
     ("post", "/inbox/P-0001/approve"),
     ("post", "/inbox/P-0001/reject"),
+    ("post", "/reports/daily"),
 ]
 
 
@@ -184,6 +187,7 @@ def test_empty_token_rejected_at_build(
             usage,
             EventLog(usage.path.parent),
             ConversationLog(usage.path.parent),
+            NO_REPORTS,
             "",
         )
 
@@ -216,6 +220,7 @@ def test_chat_passes_error_outcome(
             usage,
             EventLog(usage.path.parent),
             ConversationLog(usage.path.parent),
+            NO_REPORTS,
             TOKEN,
         )
     )
@@ -767,6 +772,7 @@ def test_shutdown_cancels_running_task(tmp_path: Path) -> None:
         UsageLog(tmp_path),
         EventLog(tmp_path),
         ConversationLog(tmp_path),
+        NO_REPORTS,
         TOKEN,
     )
     config = uvicorn.Config(

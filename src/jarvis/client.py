@@ -10,7 +10,7 @@ TOKEN_HEADER = "X-Jarvis-Token"  # ta sama nazwa co w `jarvis.api` (bez importu 
 SERVICE_DOWN_TEXT = "Jarvis nie działa, uruchom `jarvis serve`."
 TIMEOUT_TEXT = "Jarvis nie odpowiedział na czas. Spróbuj ponownie."
 DEFAULT_TIMEOUT = 10.0
-CHAT_TIMEOUT = 600.0  # tura rozmowy z modelem może trwać kilka minut
+CHAT_TIMEOUT = 600.0  # wywołanie modelu (rozmowa, raport) może trwać kilka minut
 
 
 class ClientError(Exception):
@@ -95,6 +95,10 @@ class JarvisClient:
     def usage(self) -> dict[str, Any]:
         """Licznik wywołań modelu: `{calls, by_outcome, entries}`."""
         return self._request("GET", "/usage")
+
+    def daily_report(self, day: str | None = None) -> dict[str, Any]:
+        """Zapisz raport dzienny za `day` (`YYYY-MM-DD`, domyślnie dziś): `{path}`."""
+        return self._request("POST", "/reports/daily", json={"day": day}, timeout=CHAT_TIMEOUT)
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Wywołaj endpoint; błędy połączenia i HTTP zamień na `ClientError`.

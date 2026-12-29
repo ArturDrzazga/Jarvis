@@ -89,7 +89,7 @@ cp .env.example .env
 | `FRIDAY_WORKDIR` | repo, w którym pracuje Friday | katalog repo Jarvisa |
 | `FRIDAY_BRANCH` | gałąź, na której pracuje Friday; na innej `run` odmawia startu | `main` |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
-| `JARVIS_CHAT_MODEL` | model Claude do rozmowy (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
+| `JARVIS_CHAT_MODEL` | model Claude do rozmowy i raportów (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
@@ -132,6 +132,8 @@ uv run jarvis task show T-0001                                # pełne zadanie z
 uv run jarvis task unblock T-0001                             # odblokuj zadanie (blocked → todo)
 uv run jarvis run T-0001                                      # przekaż zadanie Fridayowi
 uv run jarvis usage                                           # licznik wywołań modelu
+uv run jarvis report daily                                    # raport dzienny za dziś
+uv run jarvis report daily --date 2026-12-28                  # raport za wybrany dzień
 ```
 
 Każda komenda ma opis w `--help`, np. `uv run jarvis task --help`.
@@ -148,6 +150,12 @@ Zadanie `blocked` ma powód w sekcji „Log wykonania” (`jarvis task show`). `
 zmienia je na `todo`, a następne `jarvis run` zaczyna od nowa. Najpierw zacommituj albo odłóż
 zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unblock`: samo
 `jarvis run` wznawia przerwaną sesję. Zatrzymanie usługi w trakcie zadania też daje `blocked`.
+
+`jarvis report daily` zapisuje w vaulcie `30 Raporty/Dzienne/YYYY-MM-DD.md`: streszczenie rozmów
+(pisze je model z `JARVIS_CHAT_MODEL`) oraz liczbę zadań zrobionych, zablokowanych i wywołań modelu.
+Dzień bez rozmów daje same liczby, bez wywołania modelu. Ponowna komenda zastępuje raport z tego
+dnia, także Twoje poprawki w pliku. Tokeny, klucze i wpisy w stylu `.env` są zastępowane tekstem
+`[ukryto]`.
 
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
 (szczegóły w [`docs/task-format.md`](docs/task-format.md)).

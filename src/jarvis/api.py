@@ -1,4 +1,4 @@
-"""Usługa HTTP Jarvisa (FastAPI): rozmowa, zadania, Inbox, Friday i licznik, tylko 127.0.0.1."""
+"""Usługa HTTP Jarvisa (FastAPI), tylko 127.0.0.1: rozmowa, zadania, Inbox, Friday, raporty."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import sys
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated, Any, Protocol
 
 import uvicorn
@@ -33,6 +34,7 @@ from jarvis.inbox import (
     parse_task_draft,
 )
 from jarvis.log import setup_logging
+from jarvis.reports import DailyReporter, ReportError, ReportRefusedError
 from jarvis.review import Reviewer
 from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
 from jarvis.secret_filter import SecretFilter
@@ -90,6 +92,12 @@ class ChatResponse(BaseModel):
     outcome: str
 
 
+class DailyReportRequest(BaseModel):
+    """Dzień raportu; bez niego raport jest za dziś."""
+
+    day: date | None = None
+
+
 def create_app(
     engine: ChatEngine,
     runner: TaskRunner,
@@ -98,6 +106,7 @@ def create_app(
     usage: UsageLog,
     events: EventLog,
     conversations: ConversationLog,
+    reports: DailyReporter,
     token: str,
 ) -> FastAPI:
     """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`."""
@@ -121,7 +130,7 @@ def create_app(
         return {"status": "ok"}
 
     app.include_router(
-        _protected_router(engine, queue, store, inbox, usage, events, conversations, token)
+        _protected_router(engine, queue, store, inbox, usage, events, conversations, reports, token)
     )
     return app
 
@@ -134,6 +143,7 @@ def _protected_router(
     usage: UsageLog,
     events: EventLog,
     conversations: ConversationLog,
+    reports: DailyReporter,
     token: str,
 ) -> APIRouter:
     """Endpointy wymagające tokenu."""
@@ -232,6 +242,17 @@ def _protected_router(
     def get_usage() -> dict[str, Any]:
         """Wpisy licznika wywołań modelu i podsumowanie według wyniku."""
         return usage_summary(usage.read())
+
+    @router.post("/reports/daily")
+    async def daily_report(request: DailyReportRequest) -> dict[str, str]:
+        """Zapisz raport dzienny w vaulcie i podaj jego ścieżkę."""
+        try:
+            path = await reports.generate(request.day)
+        except ReportRefusedError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except ReportError as exc:
+            raise HTTPException(503, str(exc)) from None
+        return {"path": str(path)}
 
     return router
 
@@ -370,9 +391,13 @@ def build_app(settings: Settings) -> FastAPI:
         branch=settings.friday_branch,
     )
     events = EventLog(settings.log_dir)
-    conversations = ConversationLog(settings.log_dir, SecretFilter(settings.secret_values))
+    secret_filter = SecretFilter(settings.secret_values)
+    conversations = ConversationLog(settings.log_dir, secret_filter)
+    reports = DailyReporter(
+        settings.vault_dir, store, usage, conversations, secret_filter, model=settings.chat_model
+    )
     return create_app(
-        engine, runner, store, inbox, usage, events, conversations, settings.local_token
+        engine, runner, store, inbox, usage, events, conversations, reports, settings.local_token
     )
 
 

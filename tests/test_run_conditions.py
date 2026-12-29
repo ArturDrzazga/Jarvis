@@ -26,6 +26,7 @@ from jarvis.usage import UsageLog
 
 NOW = datetime(2026, 12, 28, 12, 0)
 TOKEN = "sekretny-token"
+NO_REPORTS: Any = None  # raporty: test_reports.py
 AUTH = {TOKEN_HEADER: TOKEN}
 
 
@@ -275,6 +276,7 @@ def test_second_run_waits_until_first_ends(make_runner, store, inbox, usage, tas
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     responses = post_run(app, task_id, second)
@@ -326,6 +328,7 @@ def test_queued_task_is_refused_when_previous_left_changes(
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     responses = post_run(app, task_id, second)
@@ -347,6 +350,7 @@ def test_refused_run_releases_the_runner(make_runner, store, inbox, usage, repo,
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
@@ -415,6 +419,7 @@ def test_approved_run_respects_start_conditions(
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     inbox.create("run", task_id)
@@ -448,6 +453,7 @@ def test_run_proposal_is_approved_when_queued(make_runner, store, inbox, usage, 
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     inbox.create("run", task_id)
@@ -479,6 +485,7 @@ def test_proposal_of_task_already_in_queue_stays_pending(
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     inbox.create("run", task_id)
@@ -496,6 +503,7 @@ def test_simultaneous_approvals_create_one_task(make_runner, store, inbox, usage
         usage,
         EventLog(usage.path.parent),
         ConversationLog(usage.path.parent),
+        NO_REPORTS,
         TOKEN,
     )
     inbox.create("task", "# Tytuł\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy")

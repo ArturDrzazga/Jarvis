@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
@@ -53,6 +54,8 @@ TASK_SECTIONS = (
 app = typer.Typer(help="Jarvis — lokalny asystent.", no_args_is_help=True)
 task_app = typer.Typer(help="Zadania w vaulcie.", no_args_is_help=True)
 app.add_typer(task_app, name="task")
+report_app = typer.Typer(help="Raporty w vaulcie.", no_args_is_help=True)
+app.add_typer(report_app, name="report")
 
 
 @app.callback()
@@ -363,6 +366,23 @@ def usage() -> None:
     typer.echo(f"Wywołania modelu: {data['calls']}")
     for outcome, count in sorted(data["by_outcome"].items()):
         typer.echo(f"  {outcome}: {count}")
+
+
+@report_app.callback()
+def report() -> None:
+    """Raporty w vaulcie."""
+
+
+@report_app.command("daily")
+def report_daily(
+    day: Annotated[
+        datetime | None,
+        typer.Option("--date", formats=["%Y-%m-%d"], help="Dzień raportu; domyślnie dziś."),
+    ] = None,
+) -> None:
+    """Zapisz raport dzienny: streszczenie rozmów i liczby o pracy agentów."""
+    result = _call(lambda client: client.daily_report(day.date().isoformat() if day else None))
+    typer.echo(f"Zapisano raport: {result['path']}")
 
 
 def _call[T](action: Callable[[JarvisClient], T]) -> T:

@@ -7,9 +7,9 @@ import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from jarvis.jsonl import append_jsonl
+from jarvis.jsonl import append_jsonl, read_jsonl
 from jarvis.secret_filter import SecretFilter
 
 CONVERSATIONS_DIR_NAME = "conversations"
@@ -55,6 +55,10 @@ class ConversationLog:
             append_jsonl(self.dir / f"{now.date().isoformat()}.jsonl", entry)
         except OSError as error:
             logger.warning("Nie zapisano tury rozmowy: %s", error)
+
+    def read(self, day: date) -> list[dict[str, Any]]:
+        """Tury z dnia `day` w kolejności zapisu (pusta lista, gdy pliku brak)."""
+        return read_jsonl(self.dir / f"{day.isoformat()}.jsonl")
 
     def remove_old(self) -> list[str]:
         """Usuń pliki dni starszych niż `RETENTION_DAYS` i zwróć ich nazwy.
