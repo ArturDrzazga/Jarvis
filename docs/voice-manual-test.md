@@ -12,7 +12,7 @@ i modele. Trwa ok. 15 minut.
 5. Terminal 2: `uv run jarvis voice --wake`.
 
 Powiedz pytanie od razu z imieniem albo samo „Jarvis” i poczekaj na sygnał. Dalsze wypowiedzi nie wymagają
-wake worda, dopóki Jarvis nie zaśnie (60 s ciszy albo „śpij”). Po samym
+wake worda, dopóki Jarvis nie zaśnie (60 s ciszy albo „kończymy”). Po samym
 „Jarvis” słowa wypowiedziane przed sygnałem nie są nagrywane. Pierwsza tura trwa dłużej, bo wczytują się modele mowy (przy pierwszym
 użyciu model rozpoznawania jest też pobierany).
 
@@ -30,8 +30,8 @@ użyciu model rozpoznawania jest też pobierany).
 | 8 | Powiedz „Jarvis”, gdy Jarvis mówi | Brak reakcji, wypowiedź trwa do końca | |
 | 9 | Po odpowiedzi milcz przez minutę | Niższy sygnał i „Czekam na „Jarvis”…” | |
 | 10 | „Jarvis”, potem pytanie o wcześniejszą rozmowę | Jarvis nadal ją pamięta | |
-| 11 | Powiedz „Jarvis, śpij” | „Dobrze”, niższy sygnał i „Czekam na „Jarvis”…” | |
-| 12 | „Jarvis”, a po sygnale samo „śpij” | To samo co w kroku 11 | |
+| 11 | Powiedz „Jarvis, kończymy” | „Dobrze”, niższy sygnał i „Czekam na „Jarvis”…” | |
+| 12 | „Jarvis”, a po sygnale samo „kończymy” | To samo co w kroku 11 | |
 | 13 | Ctrl+C w trakcie nasłuchu | Program kończy się bez błędu | |
 | 14 | Zatrzymaj `jarvis serve`, uruchom `uv run jarvis voice --wake` | „Jarvis nie działa, uruchom `jarvis serve`.” | |
 | 15 | Poproś „Opowiedz dokładnie, w pięciu zdaniach, o Krakowie”, a po „Rozwinąć?” powiedz „tak” | Słychać 2 zdania i „Rozwinąć?”, na ekranie jest całość; po „tak” od razu reszta, bez nowego „Jarvis: …” | |
@@ -48,7 +48,8 @@ użyciu model rozpoznawania jest też pobierany).
 - Z `JARVIS_WAKE_ENGINE=openwakeword` wezwanie to „hey Jarvis”, a czułość ustawia
   `JARVIS_WAKE_THRESHOLD` (0.3 czulej, 0.7 ostrożniej).
 - Zasypia za szybko albo za późno: zmień `JARVIS_AWAKE_TIMEOUT_S`.
-- Ignoruje samo „śpij”: słowo zostało źle rozpoznane, powiedz „Jarvis, śpij”.
+- Ignoruje „kończymy”: słowo zostało źle rozpoznane. Dopisz do `JARVIS_SLEEP_WORDS` pisownię, którą
+  widać po „Ty: …”.
 - Ignoruje krótkie „nie” (albo „tak”, gdy nie pytał „Rozwinąć?”): słowo trwało krócej niż 0,25 s, powiedz je wyraźniej.
 - Ucina wypowiedź w pauzie: zwiększ `JARVIS_VAD_SILENCE_MS` (np. 1200).
 - „Nie znaleziono mikrofonu”: sprawdź domyślne urządzenie i zgodę systemu na dostęp do mikrofonu.

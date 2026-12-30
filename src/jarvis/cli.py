@@ -322,6 +322,7 @@ def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
         signal=lambda: tts.play_sounddevice(handsfree.signal_tone()),
         sleep_signal=lambda: tts.play_sounddevice(handsfree.signal_tone(handsfree.SLEEP_SIGNAL_HZ)),
         awake_timeout_s=settings.awake_timeout_s,
+        sleep_words=settings.sleep_words,
         wake_phrase=phrase,
     )
 

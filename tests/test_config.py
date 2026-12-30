@@ -44,6 +44,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.awake_timeout_s == 60
     assert settings.voice_max_sentences == 2
     assert settings.expand_words == ("tak", "rozwiń", "dalej")
+    assert settings.sleep_words == ("kończymy",)
     assert settings.telegram_bot_token is None
     assert settings.telegram_allowed_user_id is None
     assert settings.telegram_voice_reply is False
@@ -72,6 +73,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_AWAKE_TIMEOUT_S="90",
         JARVIS_VOICE_MAX_SENTENCES="3",
         JARVIS_EXPAND_WORDS="tak, czytaj dalej,",
+        JARVIS_SLEEP_WORDS="śpij, do widzenia,",
         JARVIS_DAILY_REPORT_TIME="7:45",
         TELEGRAM_BOT_TOKEN="123456:tajny",
         TELEGRAM_ALLOWED_USER_ID="42",
@@ -97,6 +99,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.awake_timeout_s == 90
     assert settings.voice_max_sentences == 3
     assert settings.expand_words == ("tak", "czytaj dalej")
+    assert settings.sleep_words == ("śpij", "do widzenia")
     assert settings.daily_report_time == time(7, 45)
     assert settings.telegram_bot_token == "123456:tajny"
     assert settings.telegram_allowed_user_id == 42
@@ -214,6 +217,7 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_AWAKE_TIMEOUT_S",
         "JARVIS_VOICE_MAX_SENTENCES",
         "JARVIS_EXPAND_WORDS",
+        "JARVIS_SLEEP_WORDS",
     ):
         assert f"\n{name}=" in text
 
@@ -266,6 +270,11 @@ def test_wake_words_without_any_word_rejected(tmp_path: Path) -> None:
 def test_expand_words_without_any_word_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="JARVIS_EXPAND_WORDS"):
         _load(tmp_path, JARVIS_EXPAND_WORDS=" , ?")
+
+
+def test_sleep_words_without_any_word_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_SLEEP_WORDS"):
+        _load(tmp_path, JARVIS_SLEEP_WORDS=" , ?")
 
 
 @pytest.mark.parametrize("threshold", ["abc", "0", "1", "-0.5", "1.5", "nan"])

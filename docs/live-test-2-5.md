@@ -54,7 +54,7 @@ Uruchom `uv run jarvis voice --wake`.
 | 4 | „Jarvis”, po sygnale „Co to jest GitHub?” | Odpowiedź w 1–2 zdaniach, bez list i źródeł; „GitHub” wymówiony jak w słowniku | |
 | 5 | Bez „Jarvis”: „A kto go używa?” | Jarvis odpowiada i wie, o czym mowa | |
 | 6 | Powiedz krótko „tak”, a potem „nie” | Zapisz, czy Jarvis reaguje (bardzo krótkie słowa może pominąć) | |
-| 7 | Powiedz „Jarvis, śpij” | „Dobrze”, niższy sygnał, „Czekam na „Jarvis”…” | |
+| 7 | Powiedz „Jarvis, kończymy” | „Dobrze”, niższy sygnał, „Czekam na „Jarvis”…” | |
 | 8 | Zatrzymaj usługę (Ctrl+C w terminalu 1), potem „Jarvis” i dowolne pytanie | „Nie udało się, spróbuj jeszcze raz”, tryb działa dalej | |
 | 9 | Uruchom usługę ponownie w terminalu 1 i zadaj pytanie (jeśli Jarvis zasnął, najpierw „Jarvis”) | Normalna odpowiedź | |
 

@@ -164,7 +164,7 @@ def test_command_said_with_name_is_first_utterance() -> None:
 
 
 def test_sleep_command_said_with_name_puts_back_to_sleep() -> None:
-    world = World([], command="śpij")
+    world = World([], command="kończymy")
     with pytest.raises(KeyboardInterrupt):
         world.loop().run()
     assert world.events == ["wake", "speak", "sleep", "wake"]
@@ -181,7 +181,10 @@ def test_silence_puts_to_sleep_and_session_survives() -> None:
     assert world.output[:2] == [handsfree.WAKE_INTRO_TEXT, "Czekam na „Jarvis”…"]
 
 
-@pytest.mark.parametrize("command", ["śpij", "Śpij.", "ŚPIJ!", "Jarvis, śpij", "Dżarwis, spij…"])
+@pytest.mark.parametrize(
+    "command",
+    ["kończymy", "Kończymy.", "KOŃCZYMY!", "„Kończymy”?", "Jarvis, kończymy", "Dżarwis: konczymy…"],
+)
 def test_sleep_command_is_answered_locally(command: str) -> None:
     spoken: list[str] = []
     world = World(["raz", command, "dwa"], wakes=2)
@@ -194,9 +197,28 @@ def test_sleep_command_is_answered_locally(command: str) -> None:
     assert after_command[:5] == ["mic on", "mic off", "stt", "sleep", "wake"]
 
 
-@pytest.mark.parametrize("text", ["Nie śpij", "śpij dobrze", "Jarvis", "Czy Friday śpi?", ""])
+@pytest.mark.parametrize(
+    "text", ["Nie kończymy", "kończymy projekt", "Jarvis", "Kiedy kończymy?", "Śpij.", ""]
+)
 def test_other_texts_are_not_sleep_command(text: str) -> None:
     assert not handsfree.is_sleep_command(text)
+
+
+def test_word_outside_list_goes_to_service() -> None:
+    world = World(["Śpij.", "Jarvis, śpij!"])
+    with pytest.raises(KeyboardInterrupt):
+        world.loop().run()
+    assert world.events == ["wake", "signal", *TURN, *TURN, *SILENCE, "wake"]
+
+
+def test_sleep_words_are_configurable() -> None:
+    world = World(["Kończymy.", "Jarvis, do widzenia!"])
+    loop = world.loop()
+    loop.sleep_words = ("śpij", "Do widzenia")
+    with pytest.raises(KeyboardInterrupt):
+        loop.run()
+    heard = ["mic on", "mic off", "stt"]
+    assert world.events == ["wake", "signal", *TURN, *heard, "speak", "sleep", "wake"]
 
 
 def awake_loop(world: World, **overrides: Any) -> HandsFreeLoop:
@@ -266,7 +288,7 @@ def test_short_noise_is_ignored_without_extending_awake_time() -> None:
     )
     assert [loop.step(), loop.step()] == [S.SLEEP, S.LISTENING]
     assert blocks == 120
-    # Krótkie dźwięki trafiają tylko do STT (szukanie „śpij”), przy otwartym mikrofonie.
+    # Krótkie dźwięki trafiają tylko do STT (szukanie słowa kończącego), przy otwartym mikrofonie.
     assert "stt" in world.events
     without_stt = [event for event in world.events if event != "stt"]
     assert without_stt == ["wake", "signal", "mic on", "mic off", "sleep"]
@@ -293,12 +315,12 @@ def spoken_word(ms: int, text: str) -> tuple[World, HandsFreeLoop]:
 
 @pytest.mark.parametrize("ms", [FRAME_MS, 224, 256, 400, 1000])
 def test_sleep_command_works_at_any_length(ms: int) -> None:
-    world, loop = spoken_word(ms, "Śpij.")
+    world, loop = spoken_word(ms, "Kończymy.")
     states = [loop.step()]
     while states[-1] is not S.LISTENING:
         states.append(loop.step())
     assert states[-3:] == [S.SPEAKING, S.SLEEP, S.LISTENING]
-    assert world.output.count("Ty: Śpij.") == 1
+    assert world.output.count("Ty: Kończymy.") == 1
     assert "chat" not in world.events
     assert world.events[-2:] == ["speak", "sleep"]
 
@@ -564,6 +586,7 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
         awake_timeout_s=45,
         voice_max_sentences=2,
         expand_words=("tak",),
+        sleep_words=("dobranoc",),
     )
     fake_stt = SimpleNamespace(transcribe=lambda audio: "cześć")
     fake_tts = SimpleNamespace(synthesize=lambda text: SPEECH)
@@ -584,6 +607,7 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
         loop.run()
     assert played_with == [0, 0]  # sygnał i odpowiedź
     assert loop.awake_timeout_s == 45
+    assert loop.sleep_words == ("dobranoc",)
     assert thresholds == [0.7]
     assert loop.wake_phrase == "hey Jarvis"
     assert sorted(keep) == [False, True]  # nasłuch nie zbiera nagrania
@@ -628,6 +652,7 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
         awake_timeout_s=45,
         voice_max_sentences=2,
         expand_words=("tak",),
+        sleep_words=("dobranoc",),
     )
     silences: list[int] = []
 

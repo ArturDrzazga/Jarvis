@@ -2,7 +2,7 @@
 
 Treść powiedziana od razu po imieniu („Jarvis, jaka jutro pogoda”) jest pierwszą wypowiedzią.
 Po wybudzeniu kolejne wypowiedzi nie wymagają wake worda. Jarvis zasypia po dłuższej ciszy
-albo na komendę „śpij”; uśpienie nie zmienia sesji rozmowy.
+albo na słowo kończące („kończymy”); uśpienie nie zmienia sesji rozmowy.
 
 Mikrofon detektora jest otwarty wyłącznie w stanie `LISTENING`, więc Jarvis nie obudzi się
 od własnego głosu ani od sygnału. Chwilowy błąd usługi nie przerywa rozmowy; tryb kończy
@@ -13,17 +13,18 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import Enum
 
 import numpy as np
 
 from jarvis.client import TransientError
-from jarvis.config import DEFAULT_AWAKE_TIMEOUT_S
+from jarvis.config import DEFAULT_AWAKE_TIMEOUT_S, DEFAULT_SLEEP_WORDS
 from jarvis.voice.ptt import VoiceLoop
 from jarvis.voice.speech import plain_words
 from jarvis.voice.tts import Audio, TtsError
+from jarvis.voice.wake import fold
 
 WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Ctrl+C kończy."
 LISTENING_TEXT = "Czekam na „{phrase}”…"
@@ -31,10 +32,10 @@ DEFAULT_WAKE_PHRASE = "Jarvis"
 OPENWAKEWORD_PHRASE = "hey Jarvis"
 SERVICE_ERROR_TEXT = "Nie udało się, spróbuj jeszcze raz."
 MAX_SERVICE_ERRORS = 3  # tyle chwilowych błędów usługi z rzędu kończy tryb
-# Także pisownie, które Whisper daje dla tych samych słów („Dżarwis”, „spij”).
-SLEEP_COMMAND = re.compile(r"(?:(?:j|dż)ar[vw]is )?[śs]pij")
+# Imię przed słowem kończącym, także w pisowni Whispera („Dżarwis”), po `fold`.
+NAME_PREFIX = re.compile(r"^(?:j|dz)ar[vw]is ")
 SLEEP_REPLY_TEXT = "Dobrze."
-MIN_SPEECH_MS = 250  # krótszy fragment to szum, chyba że to „śpij” albo „tak” po „Rozwinąć?”
+MIN_SPEECH_MS = 250  # krótszy fragment to szum, chyba że to „kończymy” albo „tak” po „Rozwinąć?”
 SIGNAL_HZ = 880
 SLEEP_SIGNAL_HZ = 440  # niżej niż przy wybudzeniu
 SIGNAL_S = 0.15
@@ -54,9 +55,14 @@ class HandsFreeState(Enum):
     SLEEP = "sleep"  # sygnał zaśnięcia, potem znów LISTENING
 
 
-def is_sleep_command(text: str) -> bool:
-    """Czy cała wypowiedź to „śpij” albo „Jarvis, śpij” (wielkość liter i interpunkcja dowolne)."""
-    return SLEEP_COMMAND.fullmatch(plain_words(text)) is not None
+def is_sleep_command(text: str, sleep_words: Collection[str] = DEFAULT_SLEEP_WORDS) -> bool:
+    """Czy cała wypowiedź to słowo kończące, także po imieniu („Jarvis, kończymy”).
+
+    Wielkość liter, polskie znaki i interpunkcja nie mają znaczenia.
+    """
+    said = plain_words(fold(text))
+    commands = {plain_words(fold(word)) for word in sleep_words}
+    return said in commands or NAME_PREFIX.sub("", said, count=1) in commands
 
 
 def signal_tone(frequency: int = SIGNAL_HZ) -> Audio:
@@ -84,10 +90,11 @@ class HandsFreeLoop:
     clock: Callable[[], float] = time.monotonic
     session_id: str | None = None
     wake_phrase: str = DEFAULT_WAKE_PHRASE  # do komunikatu na ekranie
+    sleep_words: Collection[str] = DEFAULT_SLEEP_WORDS
     state: HandsFreeState = field(default=HandsFreeState.LISTENING, init=False)
     _audio: Audio | None = field(default=None, init=False)
     _command: str = field(default="", init=False)  # treść wypowiedziana razem z wake wordem
-    _sleep_heard: bool = field(default=False, init=False)  # „śpij” krótsze niż MIN_SPEECH_MS
+    _sleep_heard: bool = field(default=False, init=False)  # słowo kończące, krótki fragment
     _reply: str = field(default="", init=False)
     _after_reply: HandsFreeState = field(default=HandsFreeState.RECORDING, init=False)
     _awake_until: float = field(default=0.0, init=False)  # według `clock`
@@ -157,12 +164,12 @@ class HandsFreeLoop:
         return HandsFreeState.THINKING
 
     def _accept_short(self, audio: Audio) -> bool:
-        """Czy fragment krótszy niż `MIN_SPEECH_MS` to „śpij” albo prośba o resztę odpowiedzi.
+        """Czy fragment krótszy niż `MIN_SPEECH_MS` to słowo kończące albo prośba o resztę.
 
         Inny tekst to szum, więc przepada.
         """
         text = self.voice.transcribe(audio).strip()
-        self._sleep_heard = is_sleep_command(text)
+        self._sleep_heard = is_sleep_command(text, self.sleep_words)
         if self._sleep_heard:
             self.voice.echo(f"Ty: {text}")
         return self._sleep_heard or self.voice.wants_rest(text)
@@ -172,7 +179,7 @@ class HandsFreeLoop:
         text = self._heard_text()
         if not text:
             return HandsFreeState.RECORDING
-        if is_sleep_command(text):
+        if is_sleep_command(text, self.sleep_words):
             return self._say(SLEEP_REPLY_TEXT, then=HandsFreeState.SLEEP)
         if rest := self.voice.take_rest(text):
             return self._say(rest)

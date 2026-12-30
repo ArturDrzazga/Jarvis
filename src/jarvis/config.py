@@ -33,6 +33,7 @@ DEFAULT_WAKE_THRESHOLD = 0.5
 DEFAULT_AWAKE_TIMEOUT_S = 60
 DEFAULT_VOICE_MAX_SENTENCES = 2
 DEFAULT_EXPAND_WORDS = ("tak", "rozwiń", "dalej")
+DEFAULT_SLEEP_WORDS = ("kończymy",)
 DEFAULT_SESSION_IDLE_MIN = 30
 DEFAULT_DAILY_REPORT_TIME = "21:00"
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
@@ -72,6 +73,7 @@ class Settings:
     awake_timeout_s: int
     voice_max_sentences: int
     expand_words: tuple[str, ...]
+    sleep_words: tuple[str, ...]
     session_idle_min: int
     daily_report_time: time
     telegram_bot_token: str | None = field(repr=False)
@@ -117,6 +119,7 @@ def load_settings(
         awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
         voice_max_sentences=_voice_max_sentences(values.get("JARVIS_VOICE_MAX_SENTENCES")),
         expand_words=_words(values, "JARVIS_EXPAND_WORDS", DEFAULT_EXPAND_WORDS),
+        sleep_words=_words(values, "JARVIS_SLEEP_WORDS", DEFAULT_SLEEP_WORDS),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
         daily_report_time=_daily_report_time(values.get("JARVIS_DAILY_REPORT_TIME")),
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,

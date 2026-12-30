@@ -100,6 +100,7 @@ cp .env.example .env
 | `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „Jarvis” | `60` |
 | `JARVIS_VOICE_MAX_SENTENCES` | tyle zdań odpowiedzi najwyżej mówi `voice`; po dłuższej pyta „Rozwinąć?” | `2` |
 | `JARVIS_EXPAND_WORDS` | odpowiedzi na „Rozwinąć?”, po których `voice` czyta resztę (po przecinku) | `tak,rozwiń,dalej` |
+| `JARVIS_SLEEP_WORDS` | słowa po przecinku, które kończą rozmowę i usypiają `voice --wake` | `kończymy` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
 | `JARVIS_DAILY_REPORT_TIME` | godzina automatycznego raportu dziennego (`GG:MM`) | `21:00` |
 | `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
@@ -313,10 +314,11 @@ trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mó
 wyłączony, więc nie da się mu przerwać głosem.
 
 Jarvis zasypia (niższy sygnał) i znów czeka na „Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
-sekund nic nie powiesz albo gdy powiesz „śpij” lub „Jarvis, śpij”. Po ponownym wybudzeniu
+sekund nic nie powiesz albo gdy powiesz „kończymy” lub „Jarvis, kończymy”
+(`JARVIS_SLEEP_WORDS`); wtedy odpowiada „Dobrze”. Po ponownym wybudzeniu
 rozmowa trwa dalej, chyba że minęła przerwa z `JARVIS_SESSION_IDLE_MIN`. Dźwięki krótsze niż
 0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „nie”) może zostać zignorowane. Niezależnie
-od długości działają „śpij” oraz „tak”, „rozwiń” i „dalej” zaraz po pytaniu „Rozwinąć?”.
+od długości działają „kończymy” oraz „tak”, „rozwiń” i „dalej” zaraz po pytaniu „Rozwinąć?”.
 
 Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i słucha dalej;
 trzy takie błędy z rzędu kończą tryb.

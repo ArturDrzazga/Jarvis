@@ -111,7 +111,7 @@ class WakeWordDetector:
             raise WakeWordError(f"Błąd wykrywania wake word: {exc}") from None
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """Tekst małymi literami, bez polskich znaków."""
     decomposed = unicodedata.normalize("NFKD", text.lower().replace("ł", "l"))
     return "".join(char for char in decomposed if not unicodedata.combining(char))
@@ -124,9 +124,9 @@ def text_after_wake_word(text: str, words: Collection[str]) -> str | None:
     imię („Jarvis, Jarvis!”) nie jest treścią.
     """
     text = unicodedata.normalize("NFC", text)
-    names = [re.findall(r"\w+", _fold(word)) for word in words]
+    names = [re.findall(r"\w+", fold(word)) for word in words]
     tokens = list(re.finditer(r"\w+", text))
-    folded = [_fold(token.group()) for token in tokens]
+    folded = [fold(token.group()) for token in tokens]
 
     def name_length(start: int) -> int:
         """Ile słów zajmuje imię zaczynające się od `start` (0: nie ma go tam)."""
