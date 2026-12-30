@@ -95,6 +95,7 @@ cp .env.example .env
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | automatycznie: `medium` na GPU, `small` na CPU |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `auto` (karta NVIDIA, a gdy nie działa — procesor, z wpisem w logu), `cuda`, `cpu` | `auto` |
 | `JARVIS_STT_COMPUTE_TYPE` | typ obliczeń rozpoznawania mowy: `float16`, `int8_float16`, `bfloat16`, `int8_bfloat16` (tylko GPU), `int8`, `int8_float32`, `int16`, `float32` | automatycznie: `float16` na GPU, `int8` na CPU |
+| `JARVIS_TTS_VOICE` | głos Piper, którym mówi Jarvis; pobrane głosy pokazuje `jarvis voices` | `pl_PL-mc_speech-medium` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_ENGINE` | budzenie w `voice --wake`: `whisper` (samo „Jarvis”) albo `openwakeword` („hey Jarvis”) | `whisper` |
 | `JARVIS_WAKE_STT_MODEL` | lekki model, który szuka imienia (silnik `whisper`) | `base` |
@@ -281,21 +282,26 @@ notatki trafiają do modelu, a w odpowiedzi także do Telegrama, jeśli tam rozm
 
 ## Głos
 
-Najpierw pobierz głos Piper (raz):
+Najpierw pobierz polskie głosy Piper (raz, trzy głosy po ok. 60 MB):
 
 ```bash
 uv run python scripts/download_models.py
 ```
 
 Model rozpoznawania mowy pobiera się sam przy pierwszym użyciu (na karcie NVIDIA
-`medium`, ok. 1,5 GB; na procesorze `small`, ok. 460 MB). Oba trafiają do `models/`.
+`medium`, ok. 1,5 GB; na procesorze `small`, ok. 460 MB). Wszystko trafia do `models/`.
 
 Samo mówienie działa bez usługi:
 
 ```bash
 uv run jarvis say "Dzień dobry"                               # wypowiedz tekst
 uv run jarvis say "Dzień dobry" --output powitanie.wav        # zapisz do pliku WAV
+uv run jarvis say "Dzień dobry" --voice pl_PL-gosia-medium    # innym głosem
+uv run jarvis voices                                          # wypisz głosy i odtwórz każdy
 ```
+
+Wybrany głos wpisz do `.env` jako `JARVIS_TTS_VOICE`. Działa w `say`, `voice` i głosówkach
+Telegrama po ponownym uruchomieniu programu.
 
 Rozmowa głosowa wymaga działającej usługi (`jarvis serve`) i mikrofonu:
 

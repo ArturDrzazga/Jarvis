@@ -32,8 +32,8 @@ Pierwsze wywołanie (z wczytaniem głosu): 0.76 s
 | średni | 89 | 5.56 | 0.19 | 0.034 |
 | długi | 239 | 16.01 | 0.55 | 0.034 |
 
-Plan przewiduje tylko jeden polski głos (7.1), więc TTS ma jeden rozmiar modelu. Synteza jest
-około 30 razy szybsza od czasu rzeczywistego.
+Zmierzony jest tylko ten głos. Pozostałe (`mc_speech` — domyślny, `gosia`) mają ten sam rozmiar
+modelu (`medium`). Synteza jest około 30 razy szybsza od czasu rzeczywistego.
 
 ## STT na GPU (faster-whisper, `cuda`, `float16`)
 

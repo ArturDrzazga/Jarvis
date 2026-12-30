@@ -616,6 +616,7 @@ def test_only_interrupter_listens_during_speech(monkeypatch: pytest.MonkeyPatch)
         return SimpleNamespace(feed=lambda pcm: detects, reset=lambda: None, command="")
 
     settings = SimpleNamespace(
+        tts_voice="pl_PL-gosia-medium",
         vad_silence_ms=800,
         wake_engine="openwakeword",
         wake_threshold=0.7,
@@ -635,7 +636,7 @@ def test_only_interrupter_listens_during_speech(monkeypatch: pytest.MonkeyPatch)
         lambda ms: FakeDetector(),
     )
     monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: fake_stt)
-    monkeypatch.setattr(tts, "Tts", lambda: fake_tts)
+    monkeypatch.setattr(tts, "Tts", lambda model_path: fake_tts)
     monkeypatch.setattr(
         tts, "play_sounddevice", lambda audio, *_: played_with.append(len(open_mics))
     )
@@ -682,6 +683,7 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
             return SPEECH
 
     settings = SimpleNamespace(
+        tts_voice="pl_PL-gosia-medium",
         vad_silence_ms=700,
         wake_engine="whisper",
         wake_stt_model="base",
@@ -709,7 +711,9 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
     monkeypatch.setattr(ptt, "SoundDeviceRecorder", FakeRecorder)
     monkeypatch.setattr(vad, "SpeechEndDetector", new_vad)
     monkeypatch.setattr(stt, "Stt", FakeStt)
-    monkeypatch.setattr(tts, "Tts", lambda: SimpleNamespace(synthesize=lambda text: SPEECH))
+    monkeypatch.setattr(
+        tts, "Tts", lambda model_path: SimpleNamespace(synthesize=lambda text: SPEECH)
+    )
     monkeypatch.setattr(tts, "play_sounddevice", play_until_stopped)
 
     loop = cli.build_hands_free_loop(make_client())

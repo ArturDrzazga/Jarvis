@@ -12,6 +12,7 @@ from jarvis.config import (
     load_private_dir,
     load_session_idle_min,
     load_settings,
+    load_tts_voice,
 )
 
 
@@ -36,6 +37,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.stt_model is None
     assert settings.stt_device == "auto"
     assert settings.stt_compute_type is None
+    assert settings.tts_voice == "pl_PL-mc_speech-medium"
     assert settings.vad_silence_ms == 800
     assert settings.wake_engine == "whisper"
     assert settings.wake_stt_model == "base"
@@ -66,6 +68,7 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_STT_MODEL="medium",
         JARVIS_STT_DEVICE="CUDA",
         JARVIS_STT_COMPUTE_TYPE="INT8_float16",
+        JARVIS_TTS_VOICE="pl_PL-gosia-medium",
         JARVIS_VAD_SILENCE_MS="1200",
         JARVIS_WAKE_ENGINE="OpenWakeWord",
         JARVIS_WAKE_STT_MODEL="tiny",
@@ -93,6 +96,7 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.stt_model == "medium"
     assert settings.stt_device == "cuda"
     assert settings.stt_compute_type == "int8_float16"
+    assert settings.tts_voice == "pl_PL-gosia-medium"
     assert settings.vad_silence_ms == 1200
     assert settings.wake_engine == "openwakeword"
     assert settings.wake_stt_model == "tiny"
@@ -125,6 +129,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         JARVIS_STT_MODEL="",
         JARVIS_STT_DEVICE="",
         JARVIS_STT_COMPUTE_TYPE="",
+        JARVIS_TTS_VOICE="",
         JARVIS_VAD_SILENCE_MS="",
         JARVIS_WAKE_THRESHOLD="",
         JARVIS_SESSION_IDLE_MIN="",
@@ -138,6 +143,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
     assert settings.stt_model is None
     assert settings.stt_device == "auto"
     assert settings.stt_compute_type is None
+    assert settings.tts_voice == "pl_PL-mc_speech-medium"
     assert settings.chat_model is None
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR
@@ -214,6 +220,7 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_STT_MODEL",
         "JARVIS_STT_DEVICE",
         "JARVIS_STT_COMPUTE_TYPE",
+        "JARVIS_TTS_VOICE",
         "JARVIS_VAD_SILENCE_MS",
         "JARVIS_WAKE_ENGINE",
         "JARVIS_WAKE_STT_MODEL",
@@ -298,6 +305,11 @@ def test_invalid_session_idle_rejected(tmp_path: Path, idle: str) -> None:
 def test_load_session_idle_min_does_not_need_vault() -> None:
     assert load_session_idle_min({}, None) == 30
     assert load_session_idle_min({"JARVIS_SESSION_IDLE_MIN": "5"}, None) == 5
+
+
+def test_load_tts_voice_does_not_need_vault() -> None:
+    assert load_tts_voice({}, None) == "pl_PL-mc_speech-medium"
+    assert load_tts_voice({"JARVIS_TTS_VOICE": "pl_PL-gosia-medium"}, None) == "pl_PL-gosia-medium"
 
 
 def test_rejects_unknown_stt_device(tmp_path: Path) -> None:

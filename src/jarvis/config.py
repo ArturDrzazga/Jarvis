@@ -25,6 +25,7 @@ DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_FRIDAY_BRANCH = "main"
 DEFAULT_STT_DEVICE = "auto"
 DEFAULT_VAD_SILENCE_MS = 800
+DEFAULT_TTS_VOICE = "pl_PL-mc_speech-medium"
 DEFAULT_WAKE_ENGINE = "whisper"
 DEFAULT_WAKE_STT_MODEL = "base"
 DEFAULT_WAKE_WORDS = ("jarvis", "dżarwis", "dżarvis", "jarwis")
@@ -68,6 +69,7 @@ class Settings:
     stt_model: str | None
     stt_device: str
     stt_compute_type: str | None
+    tts_voice: str
     vad_silence_ms: int
     wake_engine: str
     wake_stt_model: str
@@ -115,6 +117,7 @@ def load_settings(
         stt_model=values.get("JARVIS_STT_MODEL") or None,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         stt_compute_type=_stt_compute_type(values.get("JARVIS_STT_COMPUTE_TYPE")),
+        tts_voice=_tts_voice(values),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
         wake_engine=_wake_engine(values.get("JARVIS_WAKE_ENGINE") or DEFAULT_WAKE_ENGINE),
         wake_stt_model=values.get("JARVIS_WAKE_STT_MODEL") or DEFAULT_WAKE_STT_MODEL,
@@ -149,6 +152,19 @@ def load_session_idle_min(
     """Sama przerwa kończąca rozmowę, bez wymagania reszty konfiguracji."""
     values = _merge(environ if environ is not None else os.environ, env_file)
     return _session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN"))
+
+
+def load_tts_voice(
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = DEFAULT_ENV_FILE,
+) -> str:
+    """Sama nazwa głosu Piper, bez wymagania reszty konfiguracji (np. dla `jarvis say`)."""
+    return _tts_voice(_merge(environ if environ is not None else os.environ, env_file))
+
+
+def _tts_voice(values: Mapping[str, str]) -> str:
+    """Nazwa głosu z `JARVIS_TTS_VOICE` albo domyślna."""
+    return values.get("JARVIS_TTS_VOICE") or DEFAULT_TTS_VOICE
 
 
 def _private_dir(values: Mapping[str, str]) -> Path:

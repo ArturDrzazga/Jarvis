@@ -288,7 +288,12 @@ def test_voice_loop_speaks_sentence_by_sentence(
 
     rec = Recorder()
 
+    models: list[Path] = []
+
     class FakeTts:
+        def __init__(self, model_path: Path) -> None:
+            models.append(model_path)
+
         def synthesize(self, text: str) -> Audio:
             return rec.synthesize(text)
 
@@ -300,7 +305,7 @@ def test_voice_loop_speaks_sentence_by_sentence(
         def transcribe(self, audio: Audio) -> str:
             return "ok"
 
-    settings = SimpleNamespace(voice_max_sentences=2, expand_words=("tak",))
+    settings = SimpleNamespace(tts_voice="glos", voice_max_sentences=2, expand_words=("tak",))
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt, "Stt", FakeStt)
     monkeypatch.setattr(tts, "Tts", FakeTts)
@@ -310,6 +315,7 @@ def test_voice_loop_speaks_sentence_by_sentence(
     )
     (private_dir / "pronunciation.txt").write_text("GitHub = git. hab", encoding="utf-8")
     loop = cli.build_voice_loop(client)
+    assert models == [tts.voice_path("glos")]  # głos z ustawień
     loop.speak("Pierwsze zdanie. Drugie: **GitHub**.")
     assert [t for k, t in rec.events if k == "play"] == [
         "Pierwsze zdanie.",

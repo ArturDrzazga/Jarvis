@@ -1,4 +1,4 @@
-"""Pobiera polski głos Piper do katalogu `models/` (idempotentnie).
+"""Pobiera polskie głosy Piper do katalogu `models/` (idempotentnie).
 
 Uruchomienie: `uv run python scripts/download_models.py`.
 Pliki już pobrane (niepuste) są pomijane, więc skrypt można uruchamiać wielokrotnie.
@@ -16,11 +16,9 @@ from pathlib import Path
 REPO_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = REPO_DIR / "models"
 
-PIPER_VOICE = "pl_PL-darkman-medium"
-PIPER_BASE_URL = (
-    "https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/darkman/medium"
-)
-PIPER_FILES = (f"{PIPER_VOICE}.onnx", f"{PIPER_VOICE}.onnx.json")
+PIPER_VOICES = ("pl_PL-mc_speech-medium", "pl_PL-gosia-medium", "pl_PL-darkman-medium")
+PIPER_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+PIPER_FILES = tuple(f"{voice}{ext}" for voice in PIPER_VOICES for ext in (".onnx", ".onnx.json"))
 FETCH_TIMEOUT_S = 60
 
 Fetch = Callable[[str, Path], None]
@@ -33,12 +31,19 @@ def fetch_url(url: str, dest: Path) -> None:
 
 
 def piper_dir(models_dir: Path) -> Path:
-    """Katalog głosu Piper w `models_dir`."""
+    """Katalog głosów Piper w `models_dir`."""
     return models_dir / "piper"
 
 
+def piper_url(file_name: str) -> str:
+    """Adres pliku głosu, np. `pl_PL-gosia-medium.onnx` → `…/pl/pl_PL/gosia/medium/…`."""
+    locale, speaker, quality = file_name.split(".", 1)[0].split("-")
+    language = locale.split("_")[0]
+    return f"{PIPER_BASE_URL}/{language}/{locale}/{speaker}/{quality}/{file_name}"
+
+
 def download_models(models_dir: Path = MODELS_DIR, fetch: Fetch = fetch_url) -> list[Path]:
-    """Pobiera brakujące pliki głosu Piper i zwraca ścieżki pobranych plików.
+    """Pobiera brakujące pliki głosów Piper i zwraca ścieżki pobranych plików.
 
     Plik istniejący i niepusty jest pomijany. Pobieranie idzie do pliku `.part`,
     który po sukcesie zastępuje docelowy, więc przerwane pobranie nie zostawia
@@ -51,7 +56,7 @@ def download_models(models_dir: Path = MODELS_DIR, fetch: Fetch = fetch_url) -> 
         dest = target / name
         if _is_present(dest):
             continue
-        _download_file(f"{PIPER_BASE_URL}/{name}", dest, fetch)
+        _download_file(piper_url(name), dest, fetch)
         downloaded.append(dest)
     return downloaded
 

@@ -47,8 +47,10 @@ from jarvis.telegram_inbox import InboxPanel
 from jarvis.voice import tts
 from jarvis.voice.ogg import decode_ogg, encode_ogg
 from jarvis.voice.stt import Stt, SttError
-from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, NoSpeechError, Tts, TtsError
+from jarvis.voice.tts import Audio, NoSpeechError, Tts, TtsError, voice_path
 
+# Głos, na którym powstały testy z prawdziwymi modelami (niezależny od domyślnego).
+REFERENCE_VOICE = voice_path("pl_PL-darkman-medium")
 TOKEN = "123456:bardzo-tajny-token"
 OWNER = 42
 STRANGER = 666
@@ -511,6 +513,7 @@ def _voice_settings(private_dir: Path, voice_reply: bool = True) -> Any:
         stt_model="small",
         stt_device="cpu",
         stt_compute_type=None,
+        tts_voice=REFERENCE_VOICE.stem,
         telegram_voice_reply=voice_reply,
     )
 
@@ -520,6 +523,7 @@ def test_voice_messages_use_stt_cleaning_and_pronunciation(
 ) -> None:
     heard: list[Audio] = []
     spoken: list[str] = []
+    models: list[Path] = []
 
     def transcribe(self: Stt, audio: Audio) -> str:
         heard.append(audio)
@@ -527,6 +531,7 @@ def test_voice_messages_use_stt_cleaning_and_pronunciation(
 
     def synthesize(self: Tts, text: str) -> Audio:
         spoken.append(text)
+        models.append(self._model_path)
         return TONE
 
     monkeypatch.setattr(Stt, "transcribe", transcribe)
@@ -538,6 +543,7 @@ def test_voice_messages_use_stt_cleaning_and_pronunciation(
     assert voice.synthesize is not None
     assert decode_ogg(voice.synthesize("To **GitHub**.")).pcm
     assert spoken == ["To githab."]
+    assert models == [REFERENCE_VOICE]  # głos z ustawień
 
 
 def test_voice_reply_can_be_disabled(tmp_path: Path) -> None:
@@ -546,9 +552,9 @@ def test_voice_reply_can_be_disabled(tmp_path: Path) -> None:
 
 @pytest.mark.slow
 def test_whole_voice_path_with_real_models(tmp_path: Path) -> None:
-    if not DEFAULT_MODEL_PATH.is_file():
+    if not REFERENCE_VOICE.is_file():
         pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
-    question = encode_ogg(Tts().synthesize("Utwórz zadanie testowe."))
+    question = encode_ogg(Tts(REFERENCE_VOICE).synthesize("Utwórz zadanie testowe."))
     voice = cli.build_voice_messages(_voice_settings(tmp_path))
     chat = FakeChat(_reply("Zadanie zostało utworzone."))
     session = _feed(_voice(), chat=chat, session=_voice_session(question), voice=voice)
@@ -786,6 +792,7 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., li
             stt_model="small",
             stt_device="cpu",
             stt_compute_type=None,
+            tts_voice=REFERENCE_VOICE.stem,
             telegram_voice_reply=False,
             secret_values=frozenset({TOKEN}),
         )

@@ -12,7 +12,7 @@ from jarvis.config import DEFAULT_WAKE_WORDS
 from jarvis.voice import wake
 from jarvis.voice.ptt import BYTES_PER_S, MAX_RECORDING_S, MicrophoneError
 from jarvis.voice.stt import SAMPLE_RATE, Stt, to_whisper_input
-from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, Tts
+from jarvis.voice.tts import Audio, Tts, voice_path
 from jarvis.voice.vad import SpeechEndDetector
 from jarvis.voice.wake import (
     FLUSH_FRAMES,
@@ -191,6 +191,8 @@ def test_wake_word_can_have_polish_letters_and_many_words() -> None:
 
 # --- budzenie imieniem (atrapa STT) ---
 
+# Głos, na którym powstały testy z prawdziwymi modelami (niezależny od domyślnego).
+REFERENCE_VOICE = voice_path("pl_PL-darkman-medium")
 SECOND = BYTES_PER_S
 VAD_MS = 800
 
@@ -369,9 +371,9 @@ def test_bundled_model_file_exists() -> None:
 
 @pytest.mark.slow
 def test_real_model_detects_hey_jarvis_once_and_ignores_other_speech() -> None:
-    if not DEFAULT_MODEL_PATH.is_file():
+    if not REFERENCE_VOICE.is_file():
         pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
-    tts = Tts()
+    tts = Tts(REFERENCE_VOICE)
 
     def speech(text: str) -> bytes:
         samples = to_whisper_input(tts.synthesize(text))
@@ -390,9 +392,9 @@ def test_real_model_detects_hey_jarvis_once_and_ignores_other_speech() -> None:
 @pytest.mark.slow
 def test_real_whisper_wakes_on_name_with_command() -> None:
     """Nagranie z Pipera „Jarvis, która godzina”; inna mowa nie budzi."""
-    if not DEFAULT_MODEL_PATH.is_file():
+    if not REFERENCE_VOICE.is_file():
         pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
-    tts = Tts()
+    tts = Tts(REFERENCE_VOICE)
     light = Stt("base", "cpu")
     detector = WhisperWakeDetector(light.transcribe, light.transcribe, SpeechEndDetector)
 

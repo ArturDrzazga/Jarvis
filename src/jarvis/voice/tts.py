@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from jarvis.config import REPO_DIR
+from jarvis.config import DEFAULT_TTS_VOICE, REPO_DIR
 
-VOICE_NAME = "pl_PL-darkman-medium"
-DEFAULT_MODEL_PATH = REPO_DIR / "models" / "piper" / f"{VOICE_NAME}.onnx"
+VOICES_DIR = REPO_DIR / "models" / "piper"
+DEFAULT_MODEL_PATH = VOICES_DIR / f"{DEFAULT_TTS_VOICE}.onnx"
+SAMPLE_SENTENCE = "Dzień dobry. Masz dzisiaj dwa zadania i jedno spotkanie o piętnastej."
 SAMPLE_WIDTH = 2  # bajty na próbkę (int16)
 STOP_CHECK_S = 0.02  # co tyle sprawdzane jest przerwanie odtwarzania
 
@@ -68,6 +69,16 @@ class Audio:
             wav_file.writeframes(self.pcm)
 
 
+def voice_path(name: str) -> Path:
+    """Plik modelu głosu o podanej nazwie, np. `pl_PL-gosia-medium`."""
+    return VOICES_DIR / f"{name}.onnx"
+
+
+def available_voices() -> list[str]:
+    """Nazwy pobranych głosów, alfabetycznie."""
+    return sorted(path.stem for path in VOICES_DIR.glob("*.onnx"))
+
+
 def load_piper_voice(model_path: Path) -> VoiceLike:
     """Wczytaj głos Piper z pliku `.onnx` (konfiguracja z `<model>.onnx.json`)."""
     from piper_tts import PiperVoice  # import tu: ciężka biblioteka, ładowana tylko do syntezy
@@ -104,6 +115,7 @@ class Tts:
             if not self._model_path.is_file():
                 raise TtsError(
                     f"Brak modelu głosu {self._model_path}. "
+                    f"Pobrane głosy: {', '.join(available_voices()) or 'brak'}. "
                     "Uruchom: uv run python scripts/download_models.py"
                 )
             try:

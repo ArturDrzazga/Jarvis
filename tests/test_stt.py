@@ -17,8 +17,10 @@ from jarvis.config import load_settings
 from jarvis.voice import stt
 from jarvis.voice.hints import HINTS_FILE
 from jarvis.voice.stt import LANGUAGE, SAMPLE_RATE, Stt, SttError, to_whisper_input
-from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, Tts
+from jarvis.voice.tts import Audio, Tts, voice_path
 
+# Głos, na którym powstały testy z prawdziwymi modelami (niezależny od domyślnego).
+REFERENCE_VOICE = voice_path("pl_PL-darkman-medium")
 AUDIO = Audio(np.array([0, 16384, -32768, 32767], dtype=np.int16).tobytes(), 16000)
 
 Samples = npt.NDArray[np.float32]
@@ -489,9 +491,9 @@ def test_stt_created_directly_has_no_hints() -> None:
 
 @pytest.mark.slow
 def test_piper_to_whisper_round_trip() -> None:
-    if not DEFAULT_MODEL_PATH.is_file():
+    if not REFERENCE_VOICE.is_file():
         pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
-    audio = Tts().synthesize("Utwórz zadanie testowe.")
+    audio = Tts(REFERENCE_VOICE).synthesize("Utwórz zadanie testowe.")
     text = Stt.from_settings(load_settings()).transcribe(audio)
     assert "zadanie" in text.lower()
 
@@ -503,7 +505,7 @@ def test_auto_recognizes_speech_on_gpu() -> None:
     if not ctranslate2.get_cuda_device_count():
         pytest.skip("Brak karty NVIDIA")
     recognizer = Stt("small", "auto")
-    text = recognizer.transcribe(Tts().synthesize("Utwórz zadanie testowe."))
+    text = recognizer.transcribe(Tts(REFERENCE_VOICE).synthesize("Utwórz zadanie testowe."))
     assert recognizer.device == "cuda"
     assert "zadani" in text.lower()
 

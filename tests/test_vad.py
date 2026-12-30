@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from jarvis.voice.stt import SAMPLE_RATE, to_whisper_input
-from jarvis.voice.tts import DEFAULT_MODEL_PATH, Tts
+from jarvis.voice.tts import Tts, voice_path
 from jarvis.voice.vad import (
     CONTEXT_SAMPLES,
     FRAME_BYTES,
@@ -22,6 +22,8 @@ from jarvis.voice.vad import (
     VadState,
 )
 
+# Głos, na którym powstały testy z prawdziwymi modelami (niezależny od domyślnego).
+REFERENCE_VOICE = voice_path("pl_PL-darkman-medium")
 SPEECH, UNSURE, SILENCE = 0.9, 0.4, 0.1
 
 
@@ -173,9 +175,9 @@ def test_silero_run_error_has_polish_message() -> None:
 
 @pytest.mark.slow
 def test_real_silero_ends_after_piper_speech_and_silence() -> None:
-    if not DEFAULT_MODEL_PATH.is_file():
+    if not REFERENCE_VOICE.is_file():
         pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
-    samples = to_whisper_input(Tts().synthesize("Utwórz zadanie testowe."))
+    samples = to_whisper_input(Tts(REFERENCE_VOICE).synthesize("Utwórz zadanie testowe."))
     speech = (samples * 32767).astype(np.int16).tobytes()
     silence_ms = 800
     detector = SpeechEndDetector(silence_ms)

@@ -18,6 +18,7 @@ from jarvis.config import (
     load_private_dir,
     load_session_idle_min,
     load_settings,
+    load_tts_voice,
 )
 from jarvis.guard import ensure_subscription_only
 from jarvis.log import TELEGRAM_LOG_FILE_NAME, setup_logging
@@ -230,13 +231,18 @@ def say(
     output: Annotated[
         Path | None, typer.Option(help="Zapisz audio do pliku WAV zamiast odtwarzać.")
     ] = None,
+    voice_name: Annotated[
+        str | None,
+        typer.Option("--voice", help="Głos z `jarvis voices` (domyślnie JARVIS_TTS_VOICE)."),
+    ] = None,
 ) -> None:
     """Wypowiedz tekst lokalnym głosem (Piper), bez usługi."""
     from jarvis.voice import pronunciation, speech, tts  # import tu: ciężkie biblioteki
 
     try:
         lexicon = pronunciation.load_pronunciation(load_private_dir())
-        audio = tts.Tts().synthesize(lexicon.apply(speech.clean_for_speech(text)))
+        speaker = tts.Tts(tts.voice_path(voice_name or load_tts_voice()))
+        audio = speaker.synthesize(lexicon.apply(speech.clean_for_speech(text)))
         if output is not None:
             audio.save_wav(output)
             typer.echo(f"Zapisano {output} ({audio.duration_s:.1f} s).")
@@ -245,6 +251,28 @@ def say(
     except (tts.TtsError, OSError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
+
+
+@app.command()
+def voices() -> None:
+    """Wypisz pobrane głosy i odtwórz każdy tym samym zdaniem."""
+    from jarvis.voice import tts  # import tu: ciężkie biblioteki
+
+    names = tts.available_voices()
+    if not names:
+        typer.echo(
+            "Brak pobranych głosów. Uruchom: uv run python scripts/download_models.py", err=True
+        )
+        raise typer.Exit(1)
+    current = load_tts_voice()
+    try:
+        for name in names:
+            typer.echo(f"{name} (wybrany)" if name == current else name)
+            tts.play_sounddevice(tts.Tts(tts.voice_path(name)).synthesize(tts.SAMPLE_SENTENCE))
+    except tts.TtsError as exc:
+        _fail(exc)
+    except KeyboardInterrupt:
+        typer.echo("")
 
 
 @app.command()
@@ -289,7 +317,7 @@ def build_voice_loop(
     from jarvis.voice.vad import SpeechEndDetector
 
     settings = load_settings()
-    speaker = tts.Tts()
+    speaker = tts.Tts(tts.voice_path(settings.tts_voice))
     lexicon = pronunciation.load_pronunciation(load_private_dir())
 
     def synthesize(sentence: str) -> tts.Audio:
@@ -428,7 +456,7 @@ def build_voice_messages(settings: Settings) -> VoiceMessages:
     from jarvis.voice import ogg, pronunciation, speech, stt, tts
 
     recognizer = stt.Stt.from_settings(settings)
-    speaker = tts.Tts()
+    speaker = tts.Tts(tts.voice_path(settings.tts_voice))
     lexicon = pronunciation.load_pronunciation(settings.private_dir)
 
     def synthesize(text: str) -> bytes:

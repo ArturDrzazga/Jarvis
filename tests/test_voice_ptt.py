@@ -675,7 +675,9 @@ def test_build_voice_loop_vad_uses_configured_silence(monkeypatch: pytest.Monkey
     from jarvis.voice import stt, vad
 
     limits: list[int] = []
-    settings = SimpleNamespace(vad_silence_ms=1234, voice_max_sentences=2, expand_words=("tak",))
+    settings = SimpleNamespace(
+        tts_voice="glos", vad_silence_ms=1234, voice_max_sentences=2, expand_words=("tak",)
+    )
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: SimpleNamespace(transcribe=None))
     monkeypatch.setattr(vad, "SpeechEndDetector", limits.append)
@@ -706,7 +708,7 @@ def test_build_voice_loop_wires_dependencies(monkeypatch: pytest.MonkeyPatch) ->
         def transcribe(self, audio: Audio) -> str:
             return "ok"
 
-    settings = SimpleNamespace(voice_max_sentences=3, expand_words=("jeszcze",))
+    settings = SimpleNamespace(tts_voice="glos", voice_max_sentences=3, expand_words=("jeszcze",))
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt, "Stt", FakeStt)
     client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(service))
