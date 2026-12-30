@@ -224,12 +224,16 @@ Decyzja jest ostateczna, a plik trafia do `00 Inbox/Archiwum/`. Jeśli zatwierdz
 Usługa sama robi raport dzienny o `JARVIS_DAILY_REPORT_TIME` i miesięczny pierwszego dnia miesiąca
 (za poprzedni). Raport dzienny zastępuje wtedy ten zrobiony wcześniej ręcznie. Jeśli usługa była
 wyłączona, po starcie nadrabia tylko ostatni zaległy raport, a starsze zrobisz komendą z `--date`.
-Po błędzie modelu próbuje ponownie co 30 minut. Rozmowy po godzinie raportu nie trafiają do niego;
-dopisze je ponowne `jarvis report daily --date`.
+Po błędzie modelu próbuje ponownie co 30 minut.
+
+Raport dzienny obejmuje rozmowy od końca poprzedniego raportu, więc te po godzinie raportu
+i z dni bez raportu trafiają do następnego. Okres jest zapisany w polach `od` i `do` na początku
+pliku; nie zmieniaj ich, bo od `do` zaczyna się następny raport. Pierwszy raport obejmuje bieżący
+dzień. Liczby w sekcji „Agenci” dotyczą zawsze samego dnia z nazwy pliku.
 
 `jarvis report daily` zapisuje w vaulcie `30 Raporty/Dzienne/YYYY-MM-DD.md`: streszczenie rozmów
 (pisze je model z `JARVIS_CHAT_MODEL`) oraz liczbę zadań zrobionych, zablokowanych i wywołań modelu.
-Dzień bez rozmów daje same liczby, bez wywołania modelu. Ponowna komenda zastępuje raport z tego
+Okres bez rozmów daje same liczby, bez wywołania modelu. Ponowna komenda zastępuje raport z tego
 dnia, także Twoje poprawki w pliku. Tokeny, klucze i wpisy w stylu `.env` są zastępowane tekstem
 `[ukryto]`.
 

@@ -92,8 +92,7 @@ miesiąca zrób go tą samą komendą jeszcze raz.
 ## Po teście
 
 - Zamknij terminale 1 i 2. W nowych obowiązują znowu wartości z `.env`.
-- Rozmowy po godzinie z kroku 22 nie trafią do dzisiejszego raportu; dopisze je ponowne
-  `uv run jarvis report daily`.
+- Rozmowy po godzinie z kroku 22 trafią do jutrzejszego raportu.
 - Zapisz kroki, które się nie udały, razem z tekstem z ekranu.
 
 ## Gdy coś nie działa

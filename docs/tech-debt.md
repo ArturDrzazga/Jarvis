@@ -164,9 +164,9 @@ Do zrobienia:
   wersja z jedną sekcją zastąpi pełną.
 - **Trwały błąd raportu dziennego wstrzymuje miesięczny (`report_schedule.py`).** Oba mają wspólne
   ponawianie co 30 minut.
-- **Dni bez raportu przepadają po cichu (`report_schedule.py`).** Po dłuższej przerwie usługa
-  nadrabia tylko ostatni dzień, a zapis rozmów z pozostałych znika po 35 dniach. Przydałoby się
-  ostrzeżenie z listą takich dni.
+- ~~Dni bez raportu przepadają po cichu.~~ Naprawione w 29.2: raport zaczyna się tam, gdzie skończył
+  się poprzedni, więc obejmuje też rozmowy z dni bez raportu (najwyżej 35 dni wstecz, bo tyle jest
+  przechowywany ich zapis).
 - **Zepsuta sesja w Telegramie (`telegram.py`).** Gdy wznowienie rozmowy stale kończy się błędem
   modelu, pomaga dopiero `/nowa` albo przerwa z `JARVIS_SESSION_IDLE_MIN`.
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from claude_agent_sdk import ClaudeAgentOptions, query
 
 from jarvis.engine import OUTCOME_FAILURE, OUTCOME_OK, QueryFn, Turn
+from jarvis.frontmatter import FrontmatterError, split_frontmatter
 from jarvis.secret_filter import SecretFilter
 from jarvis.usage import UsageLog
 
@@ -20,9 +21,13 @@ DAILY_DIR = "Dzienne"
 MONTHLY_DIR = "Miesięczne"
 CONVERSATIONS_HEADING = "## Rozmowy"
 AGENTS_HEADING = "## Agenci"
+# Pola frontmattera raportu dziennego: początek i koniec okresu rozmów.
+START_FIELD = "od"
+END_FIELD = "do"
 COMPONENT = "report"
 DAILY_TITLE = "# Raport dzienny {day}"
 AGENTS_LINE = re.compile(r"- (?:Zadania zrobione|Zadania zablokowane|Wywołania modelu): \d+")
+DAY_FILE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})\.md")
 HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+", re.MULTILINE)
 EMPTY_TEXT = "Model nie zwrócił treści raportu. Spróbuj ponownie."
 
@@ -98,6 +103,25 @@ def build_options(system_prompt: str, model: str | None) -> ClaudeAgentOptions:
     )
 
 
+def daily_reports(daily_dir: Path) -> dict[date, Path]:
+    """Pliki `YYYY-MM-DD.md` z `Dzienne/`; inne pliki są pomijane."""
+    if not daily_dir.is_dir():
+        return {}
+    days = ((_file_day(path), path) for path in daily_dir.iterdir())
+    return {day: path for day, path in days if day is not None}
+
+
+def _file_day(path: Path) -> date | None:
+    """Dzień z nazwy raportu dziennego; `None`, gdy to inny plik."""
+    match = DAY_FILE.fullmatch(path.name)
+    if match is None or not path.is_file():
+        return None
+    try:
+        return date.fromisoformat(match[1])
+    except ValueError:
+        return None
+
+
 def section(path: Path, heading: str) -> str:
     """Treść sekcji `heading` raportu dziennego (pusta, gdy sekcji nie ma)."""
     lines = path.read_text("utf-8", errors="replace").splitlines()
@@ -112,7 +136,13 @@ def section(path: Path, heading: str) -> str:
 def has_only_generated_parts(path: Path, day: date) -> bool:
     """Czy poza sekcją „Rozmowy” raport dzienny ma tylko to, co zapisuje kod (bez dopisków)."""
     text = path.read_text("utf-8", errors="replace")
-    lines = [line for line in text.splitlines() if line.strip()]
+    try:
+        meta, body = split_frontmatter(text, path.name)
+    except FrontmatterError:  # raport w starszym formacie, bez okresu
+        meta, body = {}, text
+    if not meta.keys() <= {START_FIELD, END_FIELD}:
+        return False
+    lines = [line for line in body.splitlines() if line.strip()]
     if AGENTS_HEADING not in lines:
         return False
     agents = lines.index(AGENTS_HEADING)
