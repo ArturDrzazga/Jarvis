@@ -22,6 +22,7 @@ from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
+from jarvis.voice.speech import EXPAND_QUESTION
 
 
 class FakeQuery:
@@ -90,8 +91,16 @@ def test_default_prompt_forbids_formatting_and_sources() -> None:
 
 
 def test_default_prompt_describes_conversation_style() -> None:
-    assert "1–3 zdaniach" in DEFAULT_SYSTEM_PROMPT
-    assert "zapytaj, czy rozwinąć" in DEFAULT_SYSTEM_PROMPT
+    assert "od razu na sedno, w 1–2 zdaniach" in DEFAULT_SYSTEM_PROMPT
+    assert f"nie rób wykładu: podaj samo sedno i zakończ pytaniem „{EXPAND_QUESTION}”" in (
+        DEFAULT_SYSTEM_PROMPT
+    )
+    assert "Dłużej odpowiadaj tylko wtedy, gdy użytkownik o to prosi" in DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_forbids_saying_own_name() -> None:
+    assert "Nigdy nie wypowiadaj własnego imienia" in DEFAULT_SYSTEM_PROMPT
+    assert DEFAULT_SYSTEM_PROMPT.count("Jarvis") == 1  # tylko przedstawienie roli
 
 
 def test_default_prompt_describes_proposals() -> None:

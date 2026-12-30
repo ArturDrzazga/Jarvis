@@ -51,7 +51,7 @@ Uruchom `uv run jarvis voice --wake`.
 
 | Nr | Krok | Oczekiwany wynik | OK? |
 |---:|---|---|---|
-| 4 | „hey Jarvis”, po sygnale „Co to jest GitHub?” | Odpowiedź w 1–3 zdaniach, bez list i źródeł; „GitHub” wymówiony jak w słowniku | |
+| 4 | „hey Jarvis”, po sygnale „Co to jest GitHub?” | Odpowiedź w 1–2 zdaniach, bez list i źródeł; „GitHub” wymówiony jak w słowniku | |
 | 5 | Bez „hey Jarvis”: „A kto go używa?” | Jarvis odpowiada i wie, o czym mowa | |
 | 6 | Powiedz krótko „tak”, a potem „nie” | Zapisz, czy Jarvis reaguje (bardzo krótkie słowa może pominąć) | |
 | 7 | Powiedz „Jarvis, śpij” | „Dobrze”, niższy sygnał, „Czekam na „hey Jarvis”…” | |
