@@ -1,6 +1,6 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3, 4 i 5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3, 4, 5 i 5.5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
 a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
@@ -207,3 +207,46 @@ Do zrobienia:
 - **Nieudane logowanie przy starcie okna (`app.js`).** Gdy działająca już usługa odpowiada dłużej niż
   10 s, okno pokazuje formularz tokenu, zamiast ponowić próbę. Pomaga ponowne uruchomienie aplikacji.
 - `ruff format --check` zgłasza blok kodu w `docs/desktop-notes.md`.
+
+# Faza 5.5: poprawki po testach na żywo
+
+Uwagi niekrytyczne z recenzji zadań i przeglądu fazy 5.5 (zadanie 30.1).
+
+## Głos
+
+- **Budzenie przy ciągłej mowie (`wake.py`).** Gdy po „Jarvis” ktoś w tle mówi bez przerwy, wybudzenie
+  następuje dopiero po ciszy albo po 120 s.
+- **Imię spoza listy (`handsfree.py`).** Gdy główny model zapisze imię inaczej niż w `JARVIS_WAKE_WORDS`,
+  do usługi idzie cały tekst razem z nim.
+- **Szyk słowa kończącego.** „Kończymy, Jarvis” nie usypia, a imię przed słowem kończącym jest stałe
+  i nie zależy od `JARVIS_WAKE_WORDS`.
+- **Podwójne „Rozwinąć?” (`speech.py`).** Gdy model sam doda to pytanie do odpowiedzi dłuższej niż limit,
+  pada ono dwa razy, a drugie „tak” idzie do modelu. Brak na to testu.
+- **Wspólny lekki model (`stt.py`).** Gdy błąd GPU trafi naraz w nasłuch i przerywanie, jedno z nich
+  zgłosi błąd zamiast przejść na procesor.
+- **Przejście na procesor bez sieci.** `small` może wymagać pobrania dopiero w chwili awarii karty.
+  Można go pobierać z góry w `download_models.py`.
+- **Przerwana reszta odpowiedzi (`ptt.py`).** Po przerwaniu czytania reszty jest ona już skasowana, więc
+  „dalej” idzie do modelu.
+- **Brak pliku logu w `jarvis voice`.** Ostrzeżenie o przejściu na procesor widać tylko w terminalu.
+- **Pomiary (`voice-benchmark.md`).** GPU mierzono przy włączonej grze, nasłuch budzący na `float32`
+  (domyślny jest `int8`), a tabele syntezy są z głosu `darkman`. `large-v3` warto zmierzyć ponownie.
+
+## Zlecenia, kolejka i raporty
+
+- **Nieudany zapis decyzji (`decisions.py`).** Zostaje zadanie `todo` przy propozycji `pending`, więc
+  ponowne kliknięcie utworzy drugie.
+- **Stała nazwa „Friday”** w tekstach Telegrama i aplikacji. Do zmiany przy drugim agencie.
+- **Odmowa tuż przed startem (`limit_resume.py`).** Gdy repo zmieni się w ostatniej chwili, usługa nie
+  ponowi wznowienia po limicie do restartu. Zdarzenie o odmowie jest wysyłane.
+- **`git stash` a wznowienie po limicie (`friday.py`).** Odmowa z powodu zmian w repo radzi
+  `git stash -u`. Jeśli zmiany zostawiło zadanie wstrzymane limitem, wznowi się ono potem na czystym
+  drzewie z poleceniem „kontynuuj”, bez swoich plików. Polecenie wznowienia powinno wtedy o tym mówić.
+- **Zlecenie w kolejce za zadaniem z limitem (`runqueue.py`).** Dostaje odmowę przez pozostawione zmiany,
+  zostaje `todo` i nie ruszy samo po wznowieniu. Powiadomienie o odmowie przychodzi.
+- **Powiadomienie o limicie w Telegramie (`telegram_events.py`)** nie mówi, że zadanie wznowi się samo.
+- **Wznowienie po limicie nie było sprawdzone na prawdziwym limicie**, tylko na atrapie SDK.
+- **Jesienna zmiana czasu (`report_period.py`).** Raport zrobiony ręcznie między 2:00 a 3:00 może pominąć
+  turę z powtórzonej godziny.
+- **Raport z ostatniego dnia miesiąca.** Rozmowy po godzinie raportu trafiają do raportu miesięcznego
+  z następnego miesiąca.

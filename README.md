@@ -72,7 +72,8 @@ Gdy skończy się limit subskrypcji, Jarvis odpowiada komunikatem (z godziną od
 zadanie Fridaya dostaje status `blocked` z powodem `limit`. Usługa sama wznawia tę samą sesję po
 odnowieniu limitu, a gdy jego czas nie jest znany, przy następnym starcie. Zadania ruszają po jednym,
 przez kolejkę. Można też nie czekać i użyć `jarvis run`. Wznowienie wymaga repozytorium bez zmian
-innych niż te, które zostawił Friday; `jarvis task unblock` je odwołuje.
+innych niż te, które zostawił Friday; `jarvis task unblock` je odwołuje. Nie odkładaj wtedy jego zmian
+przez `git stash`: praca ruszyłaby dalej bez nich. Nowe zlecenia zatwierdzaj dopiero po wznowieniu.
 
 ## Konfiguracja (`.env`)
 
@@ -85,7 +86,7 @@ cp .env.example .env
 | Zmienna | Opis | Domyślnie |
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
-| `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
+| `JARVIS_PRIVATE_DIR` | prywatne pliki: prompty, słownik wymowy, podpowiedzi dla rozpoznawania mowy | `./private` |
 | `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań i skróty raportów), `report_schedule.json` (ostatnie raporty automatyczne), `conversations/` (zapis rozmów z 35 dni) | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
@@ -203,6 +204,18 @@ działa `jarvis serve`. Token wpisujesz wtedy ręcznie po każdym odświeżeniu 
 
 Jak uruchamiać aplikację razem z Windows:
 [`docs/desktop-autostart.md`](docs/desktop-autostart.md).
+
+## Zlecanie pracy
+
+Powiedz lub napisz, co ma być zrobione, bez słów „zadanie” czy „zaproponuj”, np. „Przydałaby się w
+projekcie funkcja, która liczy słowa w tekście”. Jarvis wybiera agenta (dziś tylko `friday`), sam
+pisze tytuł, cel i kryteria i zapisuje jedno zlecenie w Inboxie. Jedno kliknięcie ✅ w aplikacji
+albo w Telegramie tworzy zadanie i od razu je uruchamia. Bez tego kliknięcia nic nie rusza, także
+gdy prosisz głosem.
+
+Gdy prośba jest niejasna, Jarvis może zadać jedno pytanie. Drobne rzeczy (wyszukiwanie, notatka do
+pamięci, zwykła odpowiedź) robi od razu. O tym, co jest zleceniem, decyduje model według promptu.
+Jeśli masz własny `private/prompts/jarvis.md`, dopisz w nim te zasady.
 
 ## Inbox
 
@@ -447,6 +460,7 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/voice-benchmark.md`](docs/voice-benchmark.md): pomiary głosu i rekomendowany model
 - [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
 - [`docs/live-test-2-5.md`](docs/live-test-2-5.md): test na żywo rozmowy, wymowy i `jarvis run`
+- [`docs/live-test-5-5.md`](docs/live-test-5-5.md): test na żywo budzenia imieniem, przerywania, głosów i zlecania pracy
 - [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
 - [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md): test ręczny bota, Inboxu i raportów
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
