@@ -15,6 +15,7 @@ import pytest
 
 from jarvis.config import load_settings
 from jarvis.voice import stt
+from jarvis.voice.hints import HINTS_FILE
 from jarvis.voice.stt import LANGUAGE, SAMPLE_RATE, Stt, SttError, to_whisper_input
 from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, Tts
 
@@ -33,12 +34,18 @@ class FakeModel:
         self.texts = texts
         self.calls: list[tuple[Samples, str]] = []
         self.vad_filters: list[bool] = []
+        self.hotwords: list[str | None] = []
 
     def transcribe(
-        self, audio: Samples, language: str, vad_filter: bool = False
+        self,
+        audio: Samples,
+        language: str,
+        vad_filter: bool = False,
+        hotwords: str | None = None,
     ) -> tuple[list[FakeSegment], object]:
         self.calls.append((audio, language))
         self.vad_filters.append(vad_filter)
+        self.hotwords.append(hotwords)
         return [FakeSegment(text) for text in self.texts], object()
 
 
@@ -149,7 +156,7 @@ def test_any_load_error_has_polish_message() -> None:
 def test_transcription_error_has_polish_message() -> None:
     class BrokenModel:
         def transcribe(
-            self, audio: Samples, language: str, vad_filter: bool
+            self, audio: Samples, language: str, vad_filter: bool, hotwords: str | None
         ) -> tuple[Iterator[FakeSegment], None]:
             def segments() -> Iterator[FakeSegment]:
                 raise RuntimeError("zepsuty dekoder")
@@ -168,7 +175,7 @@ class FailingModel:
     """Model wczytany na GPU, który przestaje działać przy rozpoznawaniu."""
 
     def transcribe(
-        self, audio: Samples, language: str, vad_filter: bool
+        self, audio: Samples, language: str, vad_filter: bool, hotwords: str | None
     ) -> tuple[list[FakeSegment], object]:
         raise RuntimeError("CUDA out of memory")
 
@@ -437,6 +444,44 @@ def test_default_loader_uses_models_dir(monkeypatch: pytest.MonkeyPatch) -> None
     expected = {"device": "cpu", "compute_type": "int8", "download_root": str(stt.DOWNLOAD_DIR)}
     assert created == [("small", expected)]
     assert stt.DOWNLOAD_DIR.parent.name == "models"
+
+
+# --- podpowiedź słownictwa ---
+
+
+def make_hinted_stt(private_dir: Path, models: dict[str, FakeModel | FailingModel]) -> Stt:
+    """STT z konfiguracji z danym katalogiem prywatnym i modelem dla każdego urządzenia."""
+    environ = {"JARVIS_VAULT_DIR": str(private_dir), "JARVIS_PRIVATE_DIR": str(private_dir)}
+    settings = load_settings(environ=environ, env_file=None)
+    return Stt.from_settings(settings, lambda name, device, compute_type: models[device])
+
+
+def test_hints_from_private_file_reach_model(tmp_path: Path) -> None:
+    (tmp_path / HINTS_FILE).write_text("Jarvis\nkończymy\n", encoding="utf-8")
+    model = FakeModel(["ok"])
+    recognizer = make_hinted_stt(tmp_path, {"cuda": model})
+    recognizer.transcribe(AUDIO)
+    recognizer.transcribe(AUDIO)
+    assert model.hotwords == ["Jarvis, kończymy"] * 2
+
+
+def test_hints_survive_fallback_to_cpu(tmp_path: Path) -> None:
+    (tmp_path / HINTS_FILE).write_text("GitHub", encoding="utf-8")
+    model = FakeModel(["ok"])
+    make_hinted_stt(tmp_path, {"cuda": FailingModel(), "cpu": model}).transcribe(AUDIO)
+    assert model.hotwords == ["GitHub"]
+
+
+def test_missing_hints_file_means_no_hints(tmp_path: Path) -> None:
+    model = FakeModel(["ok"])
+    make_hinted_stt(tmp_path, {"cuda": model}).transcribe(AUDIO)
+    assert model.hotwords == [None]
+
+
+def test_stt_created_directly_has_no_hints() -> None:
+    model = FakeModel(["ok"])
+    make_stt(model).transcribe(AUDIO)
+    assert model.hotwords == [None]
 
 
 # --- prawdziwe modele ---

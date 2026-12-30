@@ -347,6 +347,19 @@ Claude = klod
 Podmieniane są całe słowa, bez względu na wielkość liter i tylko w mowie. Odmiana („GitHuba”)
 wymaga osobnego wpisu. Zmiana pliku działa po ponownym uruchomieniu `jarvis voice`.
 
+Nazwy, które Jarvis źle rozpoznaje, dopisz do pliku `private/stt-hints.txt` (opcjonalny, w tym
+samym katalogu), po jednej w linii:
+
+```
+# komentarz
+GitHub
+Obsidian
+```
+
+To podpowiedź dla modelu mowy w `jarvis voice` i w głosówkach Telegrama, a nie gwarancja. Trzymaj
+listę krótką (do kilkudziesięciu słów), bo model czyta tylko jej początek. Lekki model, który
+szuka imienia, jej nie dostaje. Zmiana działa po ponownym uruchomieniu programu.
+
 Dobór modelu i czasy działania: [`docs/voice-benchmark.md`](docs/voice-benchmark.md).
 Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
 [`docs/voice-manual-test.md`](docs/voice-manual-test.md).

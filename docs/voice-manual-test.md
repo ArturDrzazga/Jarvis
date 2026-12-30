@@ -57,6 +57,7 @@ użyciu model rozpoznawania jest też pobierany).
 - Zasypia za szybko albo za późno: zmień `JARVIS_AWAKE_TIMEOUT_S`.
 - Ignoruje „kończymy”: słowo zostało źle rozpoznane. Dopisz do `JARVIS_SLEEP_WORDS` pisownię, którą
   widać po „Ty: …”.
+- Przekręca nazwę własną: dopisz ją do `private/stt-hints.txt` i uruchom tryb ponownie.
 - Ignoruje krótkie „nie” (albo „tak”, gdy nie pytał „Rozwinąć?”): słowo trwało krócej niż 0,25 s, powiedz je wyraźniej.
 - Ucina wypowiedź w pauzie: zwiększ `JARVIS_VAD_SILENCE_MS` (np. 1200).
 - „Nie znaleziono mikrofonu”: sprawdź domyślne urządzenie i zgodę systemu na dostęp do mikrofonu.

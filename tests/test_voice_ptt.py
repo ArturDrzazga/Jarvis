@@ -209,7 +209,9 @@ def test_nothing_heard_skips_service(text: str) -> None:
 
 def test_recording_without_speech_skips_service() -> None:
     class NoSpeechModel:  # filtr VAD wyciął całe nagranie, więc nie ma fragmentów
-        def transcribe(self, audio: Any, language: str, vad_filter: bool) -> tuple[list[Any], None]:
+        def transcribe(
+            self, audio: Any, language: str, vad_filter: bool, hotwords: str | None
+        ) -> tuple[list[Any], None]:
             return [], None
 
     recognizer = Stt(loader=lambda name, device, compute_type: NoSpeechModel())

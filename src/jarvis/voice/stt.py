@@ -19,6 +19,7 @@ from jarvis.config import (
     STT_GPU_COMPUTE_TYPES,
     Settings,
 )
+from jarvis.voice.hints import load_stt_hints
 from jarvis.voice.tts import Audio
 
 if TYPE_CHECKING:
@@ -48,7 +49,11 @@ class WhisperLike(Protocol):
     """To, czego używamy z `faster_whisper.WhisperModel`."""
 
     def transcribe(
-        self, audio: npt.NDArray[np.float32], language: str, vad_filter: bool
+        self,
+        audio: npt.NDArray[np.float32],
+        language: str,
+        vad_filter: bool,
+        hotwords: str | None,
     ) -> tuple[Iterable[SegmentLike], object]: ...
 
 
@@ -118,6 +123,7 @@ class Stt:
 
     Urządzenie `auto` oznacza GPU, a gdy ono zawiedzie (także w trakcie pracy) — CPU.
     Bez podanego modelu i typu obliczeń oba są dobierane do urządzenia.
+    `hints` to słowa („Jarvis, GitHub”), które model ma częściej rozpoznawać.
     """
 
     def __init__(
@@ -126,6 +132,7 @@ class Stt:
         device: str = DEFAULT_STT_DEVICE,
         compute_type: str | None = None,
         loader: ModelLoader = load_whisper_model,
+        hints: str | None = None,
     ) -> None:
         self._auto = device == "auto"
         self._device = "cuda" if self._auto else device
@@ -133,12 +140,19 @@ class Stt:
         self._model_name = model or default_model(self._device)
         self._compute_type = compute_type or default_compute_type(self._device)
         self._loader = loader
+        self._hints = hints
         self._model: WhisperLike | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings, loader: ModelLoader = load_whisper_model) -> Stt:
-        """STT z modelem, urządzeniem i typem obliczeń z konfiguracji (`.env`)."""
-        return cls(settings.stt_model, settings.stt_device, settings.stt_compute_type, loader)
+        """STT z konfiguracji (`.env`) i z podpowiedzią z prywatnego `stt-hints.txt`."""
+        return cls(
+            settings.stt_model,
+            settings.stt_device,
+            settings.stt_compute_type,
+            loader,
+            load_stt_hints(settings.private_dir),
+        )
 
     @property
     def device(self) -> str:
@@ -159,7 +173,7 @@ class Stt:
         samples = to_whisper_input(audio)
         model = self._get_model()
         try:
-            return _recognize(model, samples)
+            return _recognize(model, samples, self._hints)
         except (RuntimeError, ValueError, OSError) as exc:
             if not self._can_use_cpu():
                 raise SttError(f"Nie udało się rozpoznać mowy: {exc}") from None
@@ -204,9 +218,12 @@ class Stt:
             self._compute_type = default_compute_type("cpu")
 
 
-def _recognize(model: WhisperLike, samples: npt.NDArray[np.float32]) -> str:
-    """Tekst ze wszystkich fragmentów nagrania."""
-    segments, _info = model.transcribe(samples, language=LANGUAGE, vad_filter=True)
+def _recognize(model: WhisperLike, samples: npt.NDArray[np.float32], hints: str | None) -> str:
+    """Tekst ze wszystkich fragmentów nagrania.
+
+    `hotwords` działa w każdym oknie 30 s, a `initial_prompt` tylko w pierwszym.
+    """
+    segments, _info = model.transcribe(samples, language=LANGUAGE, vad_filter=True, hotwords=hints)
     return " ".join(text for s in segments if (text := s.text.strip()))
 
 
