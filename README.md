@@ -310,8 +310,10 @@ uv run jarvis voice --wake                                    # bez klawiatury
 
 W trybie `--wake` powiedz pytanie od razu z imieniem („Jarvis, jaka jutro pogoda?”) albo samo
 „Jarvis” i po krótkim sygnale mów dalej. Imienia szuka w mowie lekki model lokalny. Potem rozmowa
-trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mówi, mikrofon jest
-wyłączony, więc nie da się mu przerwać głosem.
+trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mówi,
+przerwiesz mu, mówiąc „Jarvis”, albo spacją w terminalu (tylko Windows): milknie, daje sygnał i
+słucha nowej wypowiedzi. Nowe polecenie powiedz po sygnale. Gdy zdanie Jarvisa samo zawiera jego
+imię, głos go nie przerwie, żeby nie reagował na własne echo; spacja działa zawsze.
 
 Jarvis zasypia (niższy sygnał) i znów czeka na „Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
 sekund nic nie powiesz albo gdy powiesz „kończymy” lub „Jarvis, kończymy”

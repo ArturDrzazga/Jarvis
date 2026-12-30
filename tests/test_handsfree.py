@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -423,6 +424,40 @@ def test_speech_failure_keeps_conversation() -> None:
     assert "brak wyjścia" in world.output
 
 
+def test_interrupted_speech_gives_signal_and_records_again() -> None:
+    world = World(["raz", "dwa"])
+    interruptions = iter([True, False])
+    loop = world.loop(speak=lambda text: next(interruptions))
+    states = [loop.step() for _ in range(8)]
+    assert states[3:] == [S.SPEAKING, S.SIGNAL, S.RECORDING, S.THINKING, S.SPEAKING]
+    assert loop.step() is S.RECORDING  # nieprzerwana odpowiedź: bez sygnału
+    assert world.events.count("signal") == 2
+    assert world.sessions == [None, "s1"]
+
+
+def test_interrupted_goodbye_keeps_jarvis_awake() -> None:
+    world = World(["kończymy", "cześć"])
+    interruptions = iter([True, False])
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(speak=lambda text: next(interruptions)).run()
+    heard = ["mic on", "mic off", "stt"]
+    assert world.events == ["wake", "signal", *heard, "signal", *heard, "chat", *SILENCE, "wake"]
+
+
+def test_rest_can_be_read_after_interruption() -> None:
+    spoken: list[str] = []
+
+    def speak(text: str) -> bool:
+        spoken.append(text)
+        return len(spoken) == 1
+
+    world = World(["opowiedz", "dalej"])
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(chat=long_chat(world), speak=speak).run()
+    assert spoken[1] == "Trzy.\nCztery."
+    assert world.events.count("chat") == 1
+
+
 def test_service_error_ends_loop() -> None:
     def down(message: str, session_id: str | None) -> dict[str, Any]:
         raise ClientError("usługa padła")
@@ -554,8 +589,8 @@ def test_wake_model_error_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "Nie można wczytać modelu wake word" in result.stderr
 
 
-def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Prawdziwe składanie z `cli`: przy każdym odtwarzaniu wszystkie mikrofony są zamknięte."""
+def test_only_interrupter_listens_during_speech(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prawdziwe składanie z `cli`: sygnał przy zamkniętym mikrofonie, mowa z jednym nasłuchem."""
     open_mics: list[bool] = []
     played_with: list[int] = []
     keep: list[bool] = []
@@ -577,7 +612,8 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
 
     def wake_detector(threshold: float) -> Any:
         thresholds.append(threshold)
-        return SimpleNamespace(feed=lambda pcm: True, command="")
+        detects = len(thresholds) == 1  # drugi detektor służy do przerywania
+        return SimpleNamespace(feed=lambda pcm: detects, reset=lambda: None, command="")
 
     settings = SimpleNamespace(
         vad_silence_ms=800,
@@ -600,15 +636,18 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
     )
     monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: fake_stt)
     monkeypatch.setattr(tts, "Tts", lambda: fake_tts)
-    monkeypatch.setattr(tts, "play_sounddevice", lambda audio: played_with.append(len(open_mics)))
+    monkeypatch.setattr(
+        tts, "play_sounddevice", lambda audio, *_: played_with.append(len(open_mics))
+    )
 
     loop = cli.build_hands_free_loop(make_client())
     with pytest.raises(KeyboardInterrupt):
         loop.run()
-    assert played_with == [0, 0]  # sygnał i odpowiedź
+    assert played_with == [0, 1]  # sygnał i odpowiedź (z nasłuchem do przerwania)
+    assert open_mics == []
     assert loop.awake_timeout_s == 45
     assert loop.sleep_words == ("dobranoc",)
-    assert thresholds == [0.7]
+    assert thresholds == [0.7, 0.7]
     assert loop.wake_phrase == "hey Jarvis"
     assert sorted(keep) == [False, True]  # nasłuch nie zbiera nagrania
 
@@ -656,6 +695,11 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
     )
     silences: list[int] = []
 
+    def play_until_stopped(audio: Audio, stopped: Any) -> None:
+        deadline = time.monotonic() + 5
+        while not stopped() and time.monotonic() < deadline:
+            time.sleep(0.005)
+
     def new_vad(silence_ms: int) -> FakeDetector:
         silences.append(silence_ms)
         return FakeDetector()
@@ -664,11 +708,14 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
     monkeypatch.setattr(ptt, "SoundDeviceRecorder", FakeRecorder)
     monkeypatch.setattr(vad, "SpeechEndDetector", new_vad)
     monkeypatch.setattr(stt, "Stt", FakeStt)
-    monkeypatch.setattr(tts, "Tts", lambda: SimpleNamespace())
+    monkeypatch.setattr(tts, "Tts", lambda: SimpleNamespace(synthesize=lambda text: SPEECH))
+    monkeypatch.setattr(tts, "play_sounddevice", play_until_stopped)
 
     loop = cli.build_hands_free_loop(make_client())
     assert loaded == [("base", "cpu")]  # przed pierwszym wezwaniem
     assert loop.wake_phrase == "Komputer"
     assert loop.wait_for_wake() == "która godzina?"
     assert heard == ["base", "small"]
+    assert loop.voice.say("Dzień dobry.") is True  # „Komputer” przerywa mówienie
+    assert heard == ["base", "small", "base"]
     assert set(silences) == {700}

@@ -4,9 +4,11 @@ Treść powiedziana od razu po imieniu („Jarvis, jaka jutro pogoda”) jest pi
 Po wybudzeniu kolejne wypowiedzi nie wymagają wake worda. Jarvis zasypia po dłuższej ciszy
 albo na słowo kończące („kończymy”); uśpienie nie zmienia sesji rozmowy.
 
-Mikrofon detektora jest otwarty wyłącznie w stanie `LISTENING`, więc Jarvis nie obudzi się
-od własnego głosu ani od sygnału. Chwilowy błąd usługi nie przerywa rozmowy; tryb kończy
-dopiero `MAX_SERVICE_ERRORS` takich błędów z rzędu.
+Wypowiedź Jarvisa można przerwać słowem startowym albo spacją (`voice.speak`, zob. `barge`):
+wtedy jest sygnał i nagranie nowej wypowiedzi. Podczas sygnałów mikrofon jest zamknięty.
+
+Chwilowy błąd usługi nie przerywa rozmowy; tryb kończy dopiero `MAX_SERVICE_ERRORS` takich
+błędów z rzędu.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from jarvis.voice.speech import plain_words
 from jarvis.voice.tts import Audio, TtsError
 from jarvis.voice.wake import fold
 
-WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Ctrl+C kończy."
+WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Spacja przerywa mówienie, Ctrl+C kończy."
 LISTENING_TEXT = "Czekam na „{phrase}”…"
 DEFAULT_WAKE_PHRASE = "Jarvis"
 OPENWAKEWORD_PHRASE = "hey Jarvis"
@@ -47,11 +49,11 @@ SIGNAL_SAMPLE_RATE = 22_050
 class HandsFreeState(Enum):
     """Stan trybu bez klawiatury."""
 
-    LISTENING = "listening"  # jedyny stan, w którym działa detektor wake word
+    LISTENING = "listening"  # czeka na wake word
     SIGNAL = "signal"
     RECORDING = "recording"
     THINKING = "thinking"  # STT i odpowiedź usługi
-    SPEAKING = "speaking"
+    SPEAKING = "speaking"  # wake word albo spacja przerywa
     SLEEP = "sleep"  # sygnał zaśnięcia, potem znów LISTENING
 
 
@@ -122,9 +124,9 @@ class HandsFreeLoop:
             case HandsFreeState.THINKING:
                 self.state = self._think()
             case HandsFreeState.SPEAKING:
-                self.voice.say(self._reply)
+                interrupted = self.voice.say(self._reply)
                 self._stay_awake()
-                self.state = self._after_reply
+                self.state = HandsFreeState.SIGNAL if interrupted else self._after_reply
             case HandsFreeState.SLEEP:
                 self.voice.rest = ""  # po śnie „tak” nie dotyczy już dawnej odpowiedzi
                 self._play(self.sleep_signal)

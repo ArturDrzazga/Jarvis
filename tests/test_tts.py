@@ -174,6 +174,40 @@ def test_play_waits_for_end() -> None:
     assert sd.calls == [("play", (np.dtype(np.int16), [1, -1], 22050)), ("wait", None)]
 
 
+class FakeStream:
+    """Strumień grający przez `ticks` sprawdzeń."""
+
+    def __init__(self, ticks: int) -> None:
+        self._ticks = ticks
+        self.aborted = False
+
+    @property
+    def active(self) -> bool:
+        self._ticks -= 1
+        return self._ticks >= 0 and not self.aborted
+
+    def abort(self) -> None:
+        self.aborted = True
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_play_can_be_stopped(monkeypatch: pytest.MonkeyPatch, stop: bool) -> None:
+    monkeypatch.setattr(tts, "STOP_CHECK_S", 0)
+    sd = FakeSoundDevice()
+    stream = FakeStream(ticks=5)
+    sd.get_stream = lambda: stream  # type: ignore[attr-defined]
+    checks: list[bool] = []
+
+    def stopped() -> bool:
+        checks.append(True)
+        return stop and len(checks) == 2
+
+    play_sounddevice(Audio(b"\x01\x00", 22050), stopped, sd=sd)
+    assert stream.aborted is stop
+    assert len(checks) == (2 if stop else 5)
+    assert sd.calls[-1] == ("wait", None)  # zamyka strumień
+
+
 def test_play_without_device_message() -> None:
     with pytest.raises(TtsError, match="Nie można odtworzyć dźwięku"):
         play_sounddevice(Audio(b"\x00\x00", 22050), sd=FakeSoundDevice(fail=True))

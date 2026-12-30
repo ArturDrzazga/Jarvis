@@ -21,7 +21,9 @@ from jarvis.voice.wake import (
     Samples,
     WakeWordDetector,
     WakeWordError,
+    WhisperNameDetector,
     WhisperWakeDetector,
+    mentions_wake_word,
     text_after_wake_word,
     wait_for_wake_word,
 )
@@ -298,6 +300,62 @@ def test_endless_noise_after_name_ends_at_recording_limit() -> None:
 def test_listening_returns_command() -> None:
     ears = Ears(["Jarvis, raz"], main="Jarvis, raz")
     assert wait_for_wake_word(FakeRecorder(sound(1), silence(1)), ears.detector) == "raz"
+
+
+# --- imię w trakcie mówienia Jarvisa ---
+
+
+def name_detector(texts: Iterable[str]) -> tuple[WhisperNameDetector, list[int]]:
+    """Detektor z gotowymi tekstami STT i lista długości sprawdzonych fragmentów."""
+    answers = iter(texts)
+    checked: list[int] = []
+
+    def transcribe(audio: Audio) -> str:
+        checked.append(len(audio.pcm))
+        return next(answers)
+
+    vad = lambda: SpeechEndDetector(VAD_MS, model=lambda frame: float(frame.any()))  # noqa: E731
+    return WhisperNameDetector(transcribe, vad), checked
+
+
+def feed(detector: WhisperNameDetector, pcm: bytes, block: int = 3200) -> list[bool]:
+    return [detector.feed(pcm[i : i + block]) for i in range(0, len(pcm), block)]
+
+
+def test_name_is_found_inside_continuous_speech() -> None:
+    detector, checked = name_detector(["raz", "dwa", "trzy", "cztery Jarvis pięć"])
+    results = feed(detector, sound(4))
+    assert results.index(True) == len(results) - 1  # bez czekania na ciszę
+    assert checked == [SECOND, 2 * SECOND, 3 * SECOND, 3 * SECOND]  # nowa sekunda i dwie poprzednie
+
+
+def test_name_followed_by_silence_is_found_at_end_of_speech() -> None:
+    detector, checked = name_detector(["Jarvis"])
+    assert feed(detector, silence(3)).count(True) == 0
+    assert checked == []
+    assert feed(detector, sound(0.1) + silence(1)).count(True) == 1
+
+
+def test_backlog_is_checked_once() -> None:
+    detector, checked = name_detector(["Jarvis"])
+    assert detector.feed(sound(5)) is True
+    assert checked == [5 * SECOND]
+
+
+def test_name_detector_reset_forgets_audio() -> None:
+    detector, checked = name_detector(["raz"])
+    feed(detector, sound(0.9))
+    detector.reset()
+    feed(detector, sound(1))
+    assert checked == [SECOND]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("Jestem Jarvis.", True), ("Plan Jarvisa", True), ("DŻARWIS!", True), ("Dzień dobry", False)],
+)
+def test_mentions_wake_word(text: str, expected: bool) -> None:
+    assert mentions_wake_word(text, DEFAULT_WAKE_WORDS) is expected
 
 
 # --- prawdziwy model ---

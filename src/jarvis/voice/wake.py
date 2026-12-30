@@ -25,6 +25,7 @@ from jarvis.voice.ptt import (
     MicrophoneError,
     Recorder,
 )
+from jarvis.voice.speech import plain_words
 from jarvis.voice.stt import SAMPLE_RATE
 from jarvis.voice.tts import SAMPLE_WIDTH, Audio
 from jarvis.voice.vad import VadState
@@ -36,6 +37,8 @@ FLUSH_FRAMES = 25  # 2 s ciszy: więcej niż okno modelu (16 ramek cech + ich ko
 
 FRAGMENT_BYTES = 3 * BYTES_PER_S  # tyle mowy naraz trafia do lekkiego modelu
 OVERLAP_BYTES = BYTES_PER_S  # wspólna część kolejnych fragmentów: imię na granicy nie ginie
+NAME_STEP_BYTES = BYTES_PER_S  # co tyle mowy `WhisperNameDetector` szuka imienia
+NAME_OVERLAP_BYTES = 2 * BYTES_PER_S  # poprzednia mowa: lekki model lepiej słyszy z kontekstem
 PRE_ROLL_BYTES = BYTES_PER_S // 2  # dźwięk sprzed wykrytej mowy, żeby nie uciąć początku imienia
 
 Samples = npt.NDArray[np.int16]
@@ -140,6 +143,12 @@ def text_after_wake_word(text: str, words: Collection[str]) -> str | None:
     return text[tokens[position].start() :].strip() if position < len(tokens) else ""
 
 
+def mentions_wake_word(text: str, words: Collection[str]) -> bool:
+    """Czy tekst zawiera słowo budzące, także odmienione („Jarvisa”)."""
+    said = plain_words(fold(text))
+    return any(plain_words(fold(word)) in said for word in words)
+
+
 class WhisperWakeDetector:
     """Budzi, gdy w mowie padnie imię: VAD wycina mowę, a lekki model STT szuka w niej słów.
 
@@ -209,6 +218,56 @@ class WhisperWakeDetector:
     def _recorded(self) -> Audio:
         """Zebrane dotąd audio."""
         return Audio(bytes(self._audio), SAMPLE_RATE)
+
+
+class WhisperNameDetector:
+    """Szuka samego imienia i zgłasza je od razu, także w środku ciągłej mowy.
+
+    Służy do przerywania Jarvisa: mikrofon słyszy wtedy jego głos, więc na koniec wypowiedzi
+    nie można czekać. Sprawdzana jest każda nowa sekunda mowy razem z dwiema poprzednimi.
+    """
+
+    def __init__(
+        self,
+        transcribe: Callable[[Audio], str],
+        new_vad: Callable[[], Detector],
+        words: Collection[str] = DEFAULT_WAKE_WORDS,
+    ) -> None:
+        self._transcribe = transcribe
+        self._new_vad = new_vad
+        self._words = words
+        self.reset()
+
+    def reset(self) -> None:
+        """Zapomnij dotychczasowe audio."""
+        self._vad = self._new_vad()
+        self._audio = bytearray()
+        self._unchecked = 0  # bajty mowy od ostatniego sprawdzenia
+
+    def feed(self, pcm: bytes) -> bool:
+        """Dołóż dźwięk dowolnej długości; `True`, gdy padło imię. Najwyżej jedno użycie STT."""
+        self._audio += pcm
+        ended = self._feed_vad(pcm)
+        speaking = self._vad.state is not VadState.WAITING
+        if not ended and not speaking:
+            del self._audio[:-PRE_ROLL_BYTES]
+            return False
+        self._unchecked += len(pcm)
+        if not ended and self._unchecked < NAME_STEP_BYTES:
+            return False
+        text = self._transcribe(Audio(bytes(self._audio), SAMPLE_RATE))
+        del self._audio[: -(NAME_OVERLAP_BYTES if speaking else PRE_ROLL_BYTES)]
+        self._unchecked = 0
+        return text_after_wake_word(text, self._words) is not None
+
+    def _feed_vad(self, pcm: bytes) -> bool:
+        """Podaj dźwięk do VAD krótkimi blokami; `True`, gdy skończyła się w nim wypowiedź."""
+        ended = False
+        for start in range(0, len(pcm), FRAME_BYTES):
+            if self._vad.feed(pcm[start : start + FRAME_BYTES]):
+                ended = True
+                self._vad = self._new_vad()
+        return ended
 
 
 def wait_for_wake_word(recorder: Recorder, detector: WakeDetector) -> str:

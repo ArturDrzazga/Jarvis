@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import wave
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from jarvis.config import REPO_DIR
 VOICE_NAME = "pl_PL-darkman-medium"
 DEFAULT_MODEL_PATH = REPO_DIR / "models" / "piper" / f"{VOICE_NAME}.onnx"
 SAMPLE_WIDTH = 2  # bajty na próbkę (int16)
+STOP_CHECK_S = 0.02  # co tyle sprawdzane jest przerwanie odtwarzania
 
 
 class TtsError(RuntimeError):
@@ -127,8 +129,13 @@ def _join(chunks: list[AudioChunkLike]) -> Audio:
     return Audio(b"".join(chunk.audio_int16_bytes for chunk in chunks), rate)
 
 
-def play_sounddevice(audio: Audio, sd: Any = None) -> None:
-    """Odtwórz audio na domyślnym wyjściu i poczekaj do końca (`sd` do testów)."""
+def play_sounddevice(
+    audio: Audio, stopped: Callable[[], bool] | None = None, sd: Any = None
+) -> None:
+    """Odtwórz audio na domyślnym wyjściu i poczekaj do końca (`sd` do testów).
+
+    Gdy w trakcie `stopped` zwróci `True`, dźwięk milknie od razu.
+    """
     import numpy as np
 
     if sd is None:
@@ -138,6 +145,11 @@ def play_sounddevice(audio: Audio, sd: Any = None) -> None:
             raise TtsError(f"Nie można odtworzyć dźwięku: {exc}") from None
     try:
         sd.play(np.frombuffer(audio.pcm, dtype=np.int16), audio.sample_rate)
+        while stopped is not None and sd.get_stream().active:
+            if stopped():
+                sd.get_stream().abort()  # `stop` dograłby jeszcze bufor
+                break
+            time.sleep(STOP_CHECK_S)
         sd.wait()
     except sd.PortAudioError as exc:
         raise TtsError(f"Nie można odtworzyć dźwięku: {exc}") from None

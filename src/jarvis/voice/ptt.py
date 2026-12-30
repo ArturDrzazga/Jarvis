@@ -132,11 +132,12 @@ class VoiceLoop:
     `idle` zaczyna nową sesję po długiej przerwie w rozmowie.
     Z odpowiedzi słychać najwyżej `max_sentences` zdań; `rest` to jej niewypowiedziana reszta,
     czytana lokalnie, gdy następna wypowiedź składa się ze słów `expand_words`.
+    `speak` zwraca `True`, gdy mówienie zostało przerwane.
     """
 
     chat: Callable[[str, str | None], dict[str, Any]]
     transcribe: Callable[[Audio], str]
-    speak: Callable[[str], None]
+    speak: Callable[[str], bool | None]
     recorder: Recorder
     prompt: Callable[[str], str] = input
     echo: Callable[[str], None] = print
@@ -202,12 +203,16 @@ class VoiceLoop:
         self.rest = ""
         return rest
 
-    def say(self, text: str) -> None:
-        """Wypowiedz odpowiedź; błąd głosu nie przerywa rozmowy (tekst jest już wypisany)."""
+    def say(self, text: str) -> bool:
+        """Wypowiedz odpowiedź; `True`, gdy ktoś ją przerwał.
+
+        Błąd głosu nie przerywa rozmowy (tekst jest już wypisany).
+        """
         try:
-            self.speak(text)
+            return bool(self.speak(text))
         except TtsError as exc:
             self.echo(str(exc))
+            return False
 
     def record(
         self,

@@ -25,10 +25,12 @@ from jarvis.session import SessionIdle
 
 if TYPE_CHECKING:
     from jarvis.telegram import VoiceMessages
+    from jarvis.voice.barge import BargeIn
     from jarvis.voice.handsfree import HandsFreeLoop
     from jarvis.voice.ptt import VoiceLoop
+    from jarvis.voice.stt import Stt
     from jarvis.voice.tts import Audio
-    from jarvis.voice.wake import WhisperWakeDetector
+    from jarvis.voice.wake import WhisperNameDetector, WhisperWakeDetector
 
 MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
 MISSING_TELEGRAM_TEXT = (
@@ -276,8 +278,13 @@ def voice(
         client.close()
 
 
-def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
-    """Pętla głosowa: mikrofon, STT z `.env`, usługa przez `client`, głos Piper, opcjonalnie VAD."""
+def build_voice_loop(
+    client: JarvisClient, vad: bool = False, barge_in: BargeIn | None = None
+) -> VoiceLoop:
+    """Pętla głosowa: mikrofon, STT z `.env`, usługa przez `client`, głos Piper, opcjonalnie VAD.
+
+    `barge_in` pozwala przerwać mówienie.
+    """
     from jarvis.voice import pronunciation, ptt, speech, stt, tts
     from jarvis.voice.vad import SpeechEndDetector
 
@@ -289,10 +296,16 @@ def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
         """Synteza zdania ze słownikiem wymowy; tekst na ekranie zostaje bez zmian."""
         return speaker.synthesize(lexicon.apply(sentence))
 
+    def speak(text: str) -> bool:
+        """Wypowiedz tekst; `True`, gdy ktoś go przerwał."""
+        if barge_in is not None:
+            return barge_in.speak(text, synthesize)
+        return speech.speak_sentences(text, synthesize, tts.play_sounddevice)
+
     return ptt.VoiceLoop(
         chat=client.chat,
         transcribe=stt.Stt.from_settings(settings).transcribe,
-        speak=lambda text: speech.speak_sentences(text, synthesize, tts.play_sounddevice),
+        speak=speak,
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
         new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
@@ -303,19 +316,31 @@ def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
 
 
 def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
-    """Tryb `--wake`: detektor imienia i sygnał wokół pętli głosowej z VAD."""
-    from jarvis.voice import handsfree, ptt, tts, wake
+    """Tryb `--wake`: detektor imienia, przerywanie i sygnał wokół pętli głosowej z VAD."""
+    from jarvis.voice import barge, handsfree, ptt, tts, wake
 
     settings = load_settings()
-    voice = build_voice_loop(client, vad=True)
+    listener = ptt.SoundDeviceRecorder(keep_audio=False)
     detector: wake.WakeDetector
     if settings.wake_engine == "openwakeword":
         detector = wake.WakeWordDetector(settings.wake_threshold)
+        # Osobny model: wątek przerywania może kończyć pracę, gdy zaczyna się czuwanie.
+        interrupter = wake.WakeWordDetector(settings.wake_threshold)
+        barge_in = barge.BargeIn(listener, interrupter, tts.play_sounddevice, echo=typer.echo)
+        voice = build_voice_loop(client, vad=True, barge_in=barge_in)
         phrase = handsfree.OPENWAKEWORD_PHRASE
     else:
-        detector = build_whisper_wake(settings, voice.transcribe)
+        light = load_wake_stt(settings)
+        barge_in = barge.BargeIn(
+            listener,
+            build_whisper_interrupter(settings, light),
+            tts.play_sounddevice,
+            settings.wake_words,
+            echo=typer.echo,
+        )
+        voice = build_voice_loop(client, vad=True, barge_in=barge_in)
+        detector = build_whisper_wake(settings, light, voice.transcribe)
         phrase = settings.wake_words[0].capitalize()
-    listener = ptt.SoundDeviceRecorder(keep_audio=False)
     return handsfree.HandsFreeLoop(
         voice=voice,
         wait_for_wake=lambda: wake.wait_for_wake_word(listener, detector),
@@ -327,14 +352,32 @@ def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
     )
 
 
-def build_whisper_wake(
-    settings: Settings, transcribe_command: Callable[[Audio], str]
-) -> WhisperWakeDetector:
-    """Detektor imienia z lekkim modelem STT, wczytanym od razu (pierwsze wezwanie nie czeka)."""
-    from jarvis.voice import stt, vad, wake
+def load_wake_stt(settings: Settings) -> Stt:
+    """Lekki model STT szukający imienia, wczytany od razu (pierwsze wezwanie nie czeka)."""
+    from jarvis.voice import stt
 
     light = stt.Stt(settings.wake_stt_model, settings.stt_device)
     light.load()
+    return light
+
+
+def build_whisper_interrupter(settings: Settings, light: Stt) -> WhisperNameDetector:
+    """Detektor imienia działający w trakcie mówienia Jarvisa."""
+    from jarvis.voice import vad, wake
+
+    return wake.WhisperNameDetector(
+        light.transcribe,
+        lambda: vad.SpeechEndDetector(settings.vad_silence_ms),
+        settings.wake_words,
+    )
+
+
+def build_whisper_wake(
+    settings: Settings, light: Stt, transcribe_command: Callable[[Audio], str]
+) -> WhisperWakeDetector:
+    """Detektor imienia: szuka go lekki model, a treść po nim rozpoznaje `transcribe_command`."""
+    from jarvis.voice import vad, wake
+
     return wake.WhisperWakeDetector(
         light.transcribe,
         transcribe_command,
