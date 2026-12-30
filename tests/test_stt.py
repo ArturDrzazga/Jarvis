@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,6 +161,152 @@ def test_transcription_error_has_polish_message() -> None:
         Stt(loader=lambda name, device: BrokenModel()).transcribe(AUDIO)
 
 
+# --- wybór urządzenia ---
+
+
+class FailingModel:
+    """Model wczytany na GPU, który przestaje działać przy rozpoznawaniu."""
+
+    def transcribe(
+        self, audio: Samples, language: str, vad_filter: bool
+    ) -> tuple[list[FakeSegment], object]:
+        raise RuntimeError("CUDA out of memory")
+
+
+def make_device_stt(device: str, models: dict[str, object], loads: list[str]) -> Stt:
+    """STT, którego loader oddaje model dla urządzenia albo rzuca podany wyjątek."""
+
+    def loader(name: str, device: str) -> FakeModel:
+        loads.append(device)
+        model = models[device]
+        if isinstance(model, Exception):
+            raise model
+        return model  # type: ignore[return-value]
+
+    return Stt("small", device, loader=loader)
+
+
+def test_auto_uses_gpu_when_it_works(caplog: pytest.LogCaptureFixture) -> None:
+    loads: list[str] = []
+    recognizer = make_device_stt("auto", {"cuda": FakeModel(["z karty"])}, loads)
+    with caplog.at_level(logging.WARNING):
+        assert recognizer.transcribe(AUDIO) == "z karty"
+    assert loads == ["cuda"]
+    assert recognizer.device == "cuda"
+    assert caplog.records == []
+
+
+def test_auto_falls_back_to_cpu_and_logs_reason(caplog: pytest.LogCaptureFixture) -> None:
+    loads: list[str] = []
+    models = {"cuda": RuntimeError("brak cublas64_12.dll"), "cpu": FakeModel(["z procesora"])}
+    recognizer = make_device_stt("auto", models, loads)
+    with caplog.at_level(logging.WARNING):
+        assert recognizer.transcribe(AUDIO) == "z procesora"
+        recognizer.transcribe(AUDIO)
+    assert loads == ["cuda", "cpu"]  # GPU nie jest próbowane ponownie
+    assert recognizer.device == "cpu"
+    [record] = caplog.records
+    assert "używam CPU: brak cublas64_12.dll" in record.getMessage()
+
+
+def test_auto_switches_to_cpu_when_gpu_fails_during_work(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    loads: list[str] = []
+    models = {"cuda": FailingModel(), "cpu": FakeModel(["z procesora"])}
+    recognizer = make_device_stt("auto", models, loads)
+    with caplog.at_level(logging.WARNING):
+        assert recognizer.transcribe(AUDIO) == "z procesora"
+    assert loads == ["cuda", "cpu"]
+    assert "CUDA out of memory" in caplog.text
+
+
+def test_auto_reports_error_when_cpu_fails_too() -> None:
+    loads: list[str] = []
+    models = {"cuda": RuntimeError("brak karty"), "cpu": RuntimeError("brak sieci")}
+    with pytest.raises(SttError, match="'cpu': brak sieci"):
+        make_device_stt("auto", models, loads).load()
+    assert loads == ["cuda", "cpu"]
+
+
+@pytest.mark.parametrize("device", ["cuda", "cpu"])
+def test_explicit_device_has_no_fallback(device: str) -> None:
+    loads: list[str] = []
+    models = {"cuda": FailingModel(), "cpu": FailingModel()}
+    with pytest.raises(SttError, match="Nie udało się rozpoznać mowy"):
+        make_device_stt(device, models, loads).transcribe(AUDIO)
+    assert loads == [device]
+
+
+# --- biblioteki CUDA ---
+
+
+def fake_nvidia(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Atrapa pakietów NVIDIA; zwraca katalogi z DLL."""
+    from types import SimpleNamespace
+
+    dirs = [tmp_path / name / "bin" for name in ("cublas", "cudnn")]
+    for path in dirs:
+        path.mkdir(parents=True)
+    spec = SimpleNamespace(submodule_search_locations=[str(tmp_path)])
+    monkeypatch.setattr(stt, "find_spec", lambda name: spec)
+    return [str(path) for path in dirs]
+
+
+def test_cuda_libraries_go_first_on_path_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dirs = fake_nvidia(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("PATH", "stary")
+    stt.add_cuda_libraries()
+    stt.add_cuda_libraries()
+    assert os.environ["PATH"].split(os.pathsep) == [*dirs, "stary"]
+
+
+def test_cuda_libraries_only_on_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_nvidia(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("PATH", "stary")
+    stt.add_cuda_libraries()
+    assert os.environ["PATH"] == "stary"
+
+
+def test_missing_nvidia_packages_leave_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stt, "find_spec", lambda name: None)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("PATH", "stary")
+    stt.add_cuda_libraries()
+    assert os.environ["PATH"] == "stary"
+
+
+@pytest.mark.parametrize(
+    ("device", "expected"),
+    [("cuda", ["biblioteki", "model", "próba"]), ("cpu", ["model"])],
+)
+def test_loader_prepares_and_checks_gpu(
+    device: str, expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[str] = []
+
+    class FakeWhisperModel:
+        def __init__(self, model: str, **kwargs: str) -> None:
+            steps.append("model")
+
+        def feature_extractor(self, audio: Samples) -> Samples:
+            return audio
+
+        def encode(self, features: Samples) -> None:
+            steps.append("próba")
+
+    import faster_whisper
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
+    monkeypatch.setattr(stt, "add_cuda_libraries", lambda: steps.append("biblioteki"))
+    stt.load_whisper_model("small", device)
+    assert steps == expected
+
+
 # --- konfiguracja ---
 
 
@@ -166,7 +315,7 @@ def test_from_settings_uses_env(tmp_path: Path) -> None:
         environ={
             "JARVIS_VAULT_DIR": str(tmp_path),
             "JARVIS_STT_MODEL": "medium",
-            "JARVIS_STT_DEVICE": "auto",
+            "JARVIS_STT_DEVICE": "cuda",
         },
         env_file=None,
     )
@@ -177,7 +326,7 @@ def test_from_settings_uses_env(tmp_path: Path) -> None:
         return FakeModel(["ok"])
 
     assert Stt.from_settings(settings, loader).transcribe(AUDIO) == "ok"
-    assert loads == [("medium", "auto")]
+    assert loads == [("medium", "cuda")]
 
 
 def test_default_loader_uses_models_dir(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,6 +354,18 @@ def test_piper_to_whisper_round_trip() -> None:
     audio = Tts().synthesize("Utwórz zadanie testowe.")
     text = Stt.from_settings(load_settings()).transcribe(audio)
     assert "zadanie" in text.lower()
+
+
+@pytest.mark.slow
+def test_auto_recognizes_speech_on_gpu() -> None:
+    import ctranslate2
+
+    if not ctranslate2.get_cuda_device_count():
+        pytest.skip("Brak karty NVIDIA")
+    recognizer = Stt("small", "auto")
+    text = recognizer.transcribe(Tts().synthesize("Utwórz zadanie testowe."))
+    assert recognizer.device == "cuda"
+    assert "zadani" in text.lower()
 
 
 @pytest.mark.slow

@@ -40,6 +40,8 @@ Do usługi, a z niej do modelu, trafia tylko rozpoznany tekst.
 - [Claude Code](https://code.claude.com/docs) i konto z subskrypcją Claude (Pro lub wyższą)
 - vault Obsidiana (zwykły folder poza repo)
 - do trybu głosowego: mikrofon i głośnik
+- opcjonalnie karta NVIDIA: przyspiesza rozpoznawanie mowy. Na Windows `uv sync` sam pobiera
+  darmowe biblioteki CUDA 12 (cuBLAS i cuDNN, ok. 1,3 GB); wystarczy sterownik karty
 
 ## Instalacja
 
@@ -91,7 +93,7 @@ cp .env.example .env
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
 | `JARVIS_CHAT_MODEL` | model Claude do rozmowy i raportów (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
-| `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
+| `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `auto` (karta NVIDIA, a gdy nie działa — procesor, z wpisem w logu), `cuda`, `cpu` | `auto` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_ENGINE` | budzenie w `voice --wake`: `whisper` (samo „Jarvis”) albo `openwakeword` („hey Jarvis”) | `whisper` |
 | `JARVIS_WAKE_STT_MODEL` | lekki model, który szuka imienia (silnik `whisper`) | `base` |

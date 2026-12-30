@@ -9,8 +9,8 @@ Wyniki służą do wyboru `JARVIS_STT_MODEL` i `JARVIS_STT_DEVICE`.
   Mierzy prawdziwe moduły `jarvis.voice.tts.Tts` i `jarvis.voice.stt.Stt`.
 - Sprzęt: Intel Core i5-10400F (6 rdzeni, 12 wątków), 32 GB RAM, Windows 11, Python 3.13.
 - STT na `cpu`, `compute_type` domyślny, czyli float32 (modele float16 ctranslate2 konwertuje
-  przy wczytaniu). `cuda` nie działa: karta RTX 2060 jest, ale brak bibliotek CUDA
-  (`cublas64_12.dll`), więc GPU nie zmierzono.
+  przy wczytaniu). GPU (RTX 2060) jeszcze nie zmierzono: biblioteki CUDA doszły później,
+  razem z `JARVIS_STT_DEVICE=auto`.
 - „Pierwsze wywołanie” obejmuje wczytanie modelu z dysku (modele były już pobrane). Pozostałe czasy
   to mediana z 3 powtórzeń po rozgrzaniu.
 - Nagranie do STT generuje Piper z tekstu wzorcowego (5,6 s audio).
@@ -75,7 +75,7 @@ Rozmiar modeli na dysku (`models/whisper/`): tiny 75 MB, base 142 MB, small 464 
 
 ## Rekomendacja
 
-- **STT: `JARVIS_STT_MODEL=small`, `JARVIS_STT_DEVICE=cpu`** (obecne wartości domyślne). Polecenie
+- **STT na CPU: `JARVIS_STT_MODEL=small`** (domyślny model). Polecenie
   trwające ok. 5 s jest rozpoznane w ok. 3 s, a wszystkie słowa treści są poprawne. Błędy dotyczą
   drobnych słów („ma” zamiast „mam”, brak „z”) i liczby zapisanej cyframi, a sens zostaje.
 - `base` jest 3 razy szybszy (ok. 1 s), ale przekręca słowa treści („zespołon”, w pierwszym
@@ -83,8 +83,8 @@ Rozmiar modeli na dysku (`models/whisper/`): tiny 75 MB, base 142 MB, small 464 
   głosowym (9.x).
 - `tiny` jest za słaby dla polskiego. `medium` rozpoznaje najlepiej, ale na CPU działa wolniej od
   czasu rzeczywistego (ok. 9,5 s na 5,6 s mowy), więc nie nadaje się do rozmowy.
-- `medium` na GPU (`JARVIS_STT_DEVICE=cuda`) może być dobrym wyborem, ale wymaga zainstalowania
-  darmowych bibliotek CUDA 12 (cuBLAS, cuDNN 9). Nie zmierzono tego, bo plan tego nie wymaga.
+- Domyślne `JARVIS_STT_DEVICE=auto` używa GPU, jeśli działa. Większy model na GPU (np. `medium`)
+  może być dobrym wyborem, ale tego jeszcze nie zmierzono.
 - **TTS: bez zmian.** Piper na CPU nie jest wąskim gardłem: synteza zajmuje ok. 3% długości
   wypowiedzi. Podział długich odpowiedzi na zdania (9.2) skróci czas do pierwszego dźwięku do
   ułamka sekundy.

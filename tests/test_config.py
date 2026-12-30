@@ -34,7 +34,7 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.log_level == "INFO"
     assert settings.chat_model is None
     assert settings.stt_model == "small"
-    assert settings.stt_device == "cpu"
+    assert settings.stt_device == "auto"
     assert settings.vad_silence_ms == 800
     assert settings.wake_engine == "whisper"
     assert settings.wake_stt_model == "base"
@@ -132,7 +132,7 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
     assert settings.wake_threshold == 0.5
     assert settings.session_idle_min == 30
     assert settings.stt_model == "small"
-    assert settings.stt_device == "cpu"
+    assert settings.stt_device == "auto"
     assert settings.chat_model is None
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR

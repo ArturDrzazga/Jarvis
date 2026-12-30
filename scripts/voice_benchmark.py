@@ -230,9 +230,9 @@ def render_stt_table(results: Sequence[SttResult]) -> str:
     return "\n".join(lines)
 
 
-def bench_real_wake(engine: str, seconds: float) -> str:
+def bench_real_wake(engine: str, seconds: float, device: str) -> str:
     """Zmierz prawdziwy detektor i zwróć sekcje Markdown z wynikami."""
-    from jarvis.config import DEFAULT_STT_DEVICE, DEFAULT_WAKE_STT_MODEL
+    from jarvis.config import DEFAULT_WAKE_STT_MODEL
     from jarvis.voice.stt import Stt, to_whisper_input
     from jarvis.voice.tts import Tts
     from jarvis.voice.vad import SpeechEndDetector
@@ -244,9 +244,9 @@ def bench_real_wake(engine: str, seconds: float) -> str:
         return f"## Wake word (openWakeWord)\n\n{render_wake_table(result)}"
     samples = to_whisper_input(Tts().synthesize(" ".join(TTS_TEXTS.values())))
     speech = (samples * 32767).astype("int16").tobytes()
-    light = Stt(DEFAULT_WAKE_STT_MODEL, DEFAULT_STT_DEVICE)
+    light = Stt(DEFAULT_WAKE_STT_MODEL, device)
     light.load()
-    sections = [f"## Wake word (Whisper `{DEFAULT_WAKE_STT_MODEL}`, `{DEFAULT_STT_DEVICE}`)"]
+    sections = [f"## Wake word (Whisper `{DEFAULT_WAKE_STT_MODEL}`, `{device}`)"]
     for label, sound in (("Cisza", b""), ("Ciągła mowa", speech)):
         detector = WhisperWakeDetector(light.transcribe, light.transcribe, SpeechEndDetector)
         table = render_wake_table(bench_wake(detector, seconds, cores, sound=sound))
@@ -272,7 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.wake_seconds is not None:
-        print(bench_real_wake(args.wake_engine, args.wake_seconds))
+        print(bench_real_wake(args.wake_engine, args.wake_seconds, args.device))
         return 0
 
     from jarvis.voice.tts import Tts
