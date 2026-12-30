@@ -1,6 +1,6 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3 i 4. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3, 4 i 5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
 a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
@@ -188,3 +188,22 @@ Do zrobienia:
   Z wpisu wieloliniowego znika tylko jedna linia.
 - **`recall` blokuje usługę (`memory.py`, `tools.py`).** Wyszukiwanie jest synchroniczne. Przy
   notatce ok. 2 MB trwa ponad sekundę i w tym czasie API nie odpowiada.
+
+# Faza 5: aplikacja desktopowa
+
+Uwagi niekrytyczne z przeglądu fazy 5 (zadanie 25.1). Krytycznych nie było. W tym samym zadaniu
+naprawiono trzy z nich:
+
+- Okno podawało token każdej stronie z adresu usługi, także `/docs`, które wczytuje skrypty z obcego
+  serwera. Teraz dostaje go tylko `/app/`.
+- Zawieszona strona mogła zablokować menu ikony razem z „Zakończ”.
+- Spóźniona odpowiedź o tym samym zadaniu mogła ukryć pytanie o uruchomienie.
+
+Do zrobienia:
+
+- **Mylący komunikat po przekroczeniu czasu (`app.js`).** Gdy `run`, `unblock` albo decyzja trwa ponad
+  10 s, strona pisze „Spróbuj ponownie”, choć usługa mogła przyjąć polecenie. Druga próba jest
+  odrzucana, więc nic nie wykona się dwa razy.
+- **Nieudane logowanie przy starcie okna (`app.js`).** Gdy działająca już usługa odpowiada dłużej niż
+  10 s, okno pokazuje formularz tokenu, zamiast ponowić próbę. Pomaga ponowne uruchomienie aplikacji.
+- `ruff format --check` zgłasza blok kodu w `docs/desktop-notes.md`.

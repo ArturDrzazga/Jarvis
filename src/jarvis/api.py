@@ -40,6 +40,7 @@ from jarvis.log import setup_logging
 from jarvis.memory import Memory
 from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
+from jarvis.report_archive import ReportNotFoundError
 from jarvis.report_base import ReportError, ReportRefusedError
 from jarvis.report_schedule import ReportScheduler
 from jarvis.reports import DailyReporter
@@ -56,6 +57,7 @@ from jarvis.tasks import (
     TaskStore,
 )
 from jarvis.usage import UsageLog
+from jarvis.webapp import WebApp
 
 TOKEN_HEADER = "X-Jarvis-Token"
 UNAUTHORIZED_TEXT = f"Brak lub błędny token w nagłówku {TOKEN_HEADER}."
@@ -124,7 +126,9 @@ def create_app(
     token: str,
     scheduler: ReportScheduler | None = None,
 ) -> FastAPI:
-    """Zbuduj aplikację; wszystko poza `/health` wymaga nagłówka z `token`.
+    """Zbuduj aplikację; endpointy poza `/health` wymagają nagłówka z `token`.
+
+    Bez tokenu są też pliki `/app` i opis API z FastAPI (`/docs`, `/redoc`, `/openapi.json`).
 
     `scheduler` działa w tle od startu do zatrzymania usługi; `None` wyłącza raporty automatyczne.
     """
@@ -154,6 +158,7 @@ def create_app(
     app.include_router(
         _protected_router(engine, queue, store, inbox, usage, events, conversations, reports, token)
     )
+    app.mount("/app", WebApp(), name="app")
     return app
 
 
@@ -264,6 +269,24 @@ def _protected_router(
     def get_usage() -> dict[str, Any]:
         """Wpisy licznika wywołań modelu i podsumowanie według wyniku."""
         return usage_summary(usage.read())
+
+    @router.get("/usage/recent")
+    def get_recent_usage() -> dict[str, Any]:
+        """Liczby wywołań modelu z dziś i z ostatnich 7 dni, bez samych wpisów."""
+        return usage.recent()
+
+    @router.get("/reports")
+    def list_reports() -> dict[str, list[str]]:
+        """Nazwy gotowych raportów: `daily` i `monthly`, od najnowszych."""
+        return reports.archive.list()
+
+    @router.get("/reports/{kind}/{name}")
+    def show_report(kind: str, name: str) -> dict[str, str]:
+        """Treść jednego raportu; dostępne są tylko pliki raportów z `30 Raporty/`."""
+        try:
+            return {"text": reports.archive.read(kind, name)}
+        except ReportNotFoundError:
+            raise HTTPException(404, f"Nie ma raportu {name}.") from None
 
     @router.post("/reports/daily")
     async def daily_report(request: DailyReportRequest) -> dict[str, str]:
@@ -465,7 +488,19 @@ def ensure_port_free(host: str, port: int) -> None:
 
 
 def serve() -> None:
-    """Start usługi (`jarvis serve`): strażnik, konfiguracja, logi, porządki, uvicorn.
+    """Start usługi (`jarvis serve`); działa do Ctrl+C."""
+    app, options = _prepare_service()
+    uvicorn.run(app, **options)
+
+
+def build_server() -> uvicorn.Server:
+    """Ta sama usługa co w `serve`, gotowa do uruchomienia w wątku aplikacji desktopowej."""
+    app, options = _prepare_service()
+    return uvicorn.Server(uvicorn.Config(app, **options))
+
+
+def _prepare_service() -> tuple[FastAPI, dict[str, Any]]:
+    """Strażnik, konfiguracja, logi i porządki przed startem; zwraca też opcje uvicorna.
 
     Port jest sprawdzany przed odzyskiwaniem zadań, żeby druga, omyłkowo uruchomiona usługa nie
     zablokowała zadania, nad którym pracuje pierwsza.
@@ -487,9 +522,8 @@ def serve() -> None:
         events.record_run(store, task_id, OUTCOME_INTERRUPTED, RESTART_TEXT)
     if removed := ConversationLog(settings.log_dir).remove_old():
         logger.info("Usunięto stare zapisy rozmów: %s", ", ".join(removed))
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_S,
-    )
+    return app, {
+        "host": settings.host,
+        "port": settings.port,
+        "timeout_graceful_shutdown": SHUTDOWN_TIMEOUT_S,
+    }

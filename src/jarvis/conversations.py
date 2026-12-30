@@ -16,7 +16,7 @@ CONVERSATIONS_DIR_NAME = "conversations"
 RETENTION_DAYS = 35
 DAY_FILE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl")
 
-type Source = Literal["cli", "voice", "telegram"]
+type Source = Literal["cli", "voice", "telegram", "app"]
 
 logger = logging.getLogger(__name__)
 

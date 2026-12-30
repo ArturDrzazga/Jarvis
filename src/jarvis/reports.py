@@ -14,6 +14,7 @@ from claude_agent_sdk import query
 from jarvis.conversations import ConversationLog
 from jarvis.engine import OUTCOME_OK, QueryFn
 from jarvis.monthly_report import MonthlyReporter
+from jarvis.report_archive import ReportArchive
 from jarvis.report_base import (
     AGENTS_HEADING,
     CONVERSATIONS_HEADING,
@@ -58,7 +59,7 @@ class DailyReporter:
 
     `model` jak w rozmowie (`JARVIS_CHAT_MODEL`); `None` to domyślny model SDK.
     `query_fn` w testach to atrapa, a `clock` zwraca stały czas. `monthly` robi raporty miesięczne
-    i po każdym raporcie dziennym usuwa najstarsze.
+    i po każdym raporcie dziennym usuwa najstarsze, a `archive` czyta gotowe.
     """
 
     def __init__(
@@ -80,6 +81,7 @@ class DailyReporter:
         self._clock = clock
         self._lock = asyncio.Lock()  # raport ręczny i z harmonogramu nie piszą tego samego pliku
         self.monthly = MonthlyReporter(vault_dir, self._model, clock)
+        self.archive = ReportArchive(vault_dir)
 
     async def generate(self, day: date | None = None) -> Path:
         """Zapisz raport za `day` (domyślnie dziś) i zwróć jego ścieżkę; istniejący zastąp.

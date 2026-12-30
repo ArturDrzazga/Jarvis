@@ -9,7 +9,7 @@ logowania i własnej subskrypcji.
 ## Jak to działa
 
 ```
-klienci (CLI, głos, Telegram)
+klienci (CLI, głos, Telegram, aplikacja)
         │  HTTP, tylko 127.0.0.1, token w nagłówku
         ▼
 usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvisa)
@@ -157,10 +157,46 @@ zmiany, które Friday zostawił w repo. Po limicie subskrypcji nie używaj `unbl
 Statusy zadań: `todo` → `in_progress` → `review` → `done`, a w razie problemu `blocked`
 (szczegóły w [`docs/task-format.md`](docs/task-format.md)).
 
+## Aplikacja desktopowa
+
+```bash
+uv run jarvis app
+```
+
+Otwiera okno i bierze token z `.env`. Wymaga Windows i
+[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), który Windows 11 ma
+zwykle od razu.
+
+| Zakładka | Co w niej zrobisz |
+|---|---|
+| Rozmowa | piszesz z Jarvisem; „Nowa rozmowa” czyści widok i zaczyna od zera |
+| Zadania | przeglądasz zadania z logiem, uruchamiasz `todo` (po potwierdzeniu) i odblokowujesz `blocked` |
+| Inbox | zatwierdzasz lub odrzucasz propozycje, przeglądasz archiwum decyzji |
+| Status | widzisz pracę Fridaya, kolejkę i liczbę wywołań modelu z dziś i z 7 dni |
+| Raporty | czytasz raporty dzienne i miesięczne |
+
+Zadania, Inbox, Status i Raporty nie odświeżają się same: użyj przycisku „Odśwież”. Historia
+rozmowy jest tylko w oknie i znika po zakończeniu aplikacji.
+
+Zamknięcie okna chowa je do zasobnika (ikona obok zegara, czasem pod strzałką „Pokaż ukryte
+ikony”), a aplikacja działa dalej. Kliknięcie ikony otwiera okno, a prawy przycisk myszy menu:
+Otwórz, Nowa rozmowa, Status, Zakończ. Aplikację kończy dopiero „Zakończ” albo Ctrl+C.
+
+Jeśli usługa już działa, aplikacja z niej korzysta i zostawia ją po zakończeniu. Jeśli nie,
+uruchamia ją sama i zatrzymuje, gdy kończy pracę. Wtedy tracą ją też inni klienci (np. bot
+Telegram), a zadanie, nad którym pracuje Friday, dostaje status `blocked`.
+
+Ta sama strona działa w przeglądarce pod `http://127.0.0.1:8765/app` (port z `JARVIS_PORT`), gdy
+działa `jarvis serve`. Token wpisujesz wtedy ręcznie po każdym odświeżeniu strony.
+
+Jak uruchamiać aplikację razem z Windows:
+[`docs/desktop-autostart.md`](docs/desktop-autostart.md).
+
 ## Inbox
 
 Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje propozycję w
-`<vault>/00 Inbox/P-NNNN.md`. Decyzję podejmujesz przyciskiem w Telegramie (`jarvis telegram`).
+`<vault>/00 Inbox/P-NNNN.md`. Decyzję podejmujesz przyciskiem w aplikacji
+(`jarvis app`, zakładka „Inbox”) albo w Telegramie (`jarvis telegram`).
 
 | Propozycja | Po zatwierdzeniu |
 |---|---|
@@ -338,6 +374,8 @@ wiadomości na minutę, a kolejne czekają. Rozmowy przechodzą przez serwery Te
 ## Bezpieczeństwo
 
 - Usługa nasłuchuje tylko na `127.0.0.1` i wymaga tokenu w nagłówku `X-Jarvis-Token`.
+  Bez tokenu dostępne są tylko `/health`, pliki strony `/app` i opis API (`/docs`, `/redoc`,
+  `/openapi.json`); nie ma w nich sekretów ani danych.
 - Jarvis ma dostęp tylko do internetu (wyszukiwanie i czytanie stron) oraz własnych narzędzi do
   zadań, propozycji, profilu, pamięci, decyzji i preferencji. Profilu nie może zmienić.
 - Friday edytuje pliki tylko w swoim katalogu roboczym (Edit i Write poza nim są odrzucane) oraz
@@ -369,4 +407,7 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
 - [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md): test ręczny bota, Inboxu i raportów
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła
+- [`docs/desktop-notes.md`](docs/desktop-notes.md): notatki o oknie, ikonie i tokenie aplikacji desktopowej
+- [`docs/desktop-manual-test.md`](docs/desktop-manual-test.md): test ręczny aplikacji desktopowej
+- [`docs/desktop-autostart.md`](docs/desktop-autostart.md): dodanie aplikacji do autostartu Windows
 - [`docs/tech-debt.md`](docs/tech-debt.md): znane ograniczenia

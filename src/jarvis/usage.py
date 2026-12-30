@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from jarvis.jsonl import append_jsonl, read_jsonl
 
 USAGE_FILE_NAME = "usage.jsonl"
+WEEK_DAYS = 7
 
 
 class UsageLog:
@@ -47,3 +50,22 @@ class UsageLog:
         Uszkodzone wiersze (np. ucięte przy awarii) są pomijane z ostrzeżeniem w logu.
         """
         return read_jsonl(self.path)
+
+    def recent(self) -> dict[str, dict[str, Any]]:
+        """Podsumowanie wywołań z dziś (`today`) i z 7 dni razem z dzisiejszym (`week`)."""
+        today = self._clock().date()
+        days = [(today - timedelta(days=back)).isoformat() for back in range(WEEK_DAYS)]
+        week = [entry for entry in self.read() if str(entry.get("time"))[:10] in days]
+        return {
+            "today": _counts([entry for entry in week if str(entry["time"])[:10] == days[0]]),
+            "week": _counts(week),
+        }
+
+
+def _counts(entries: list[dict[str, object]]) -> dict[str, Any]:
+    """Liczba wywołań: razem, według komponentu i według wyniku."""
+    return {
+        "calls": len(entries),
+        "by_component": dict(Counter(str(entry.get("component")) for entry in entries)),
+        "by_outcome": dict(Counter(str(entry.get("outcome")) for entry in entries)),
+    }

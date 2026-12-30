@@ -1,7 +1,7 @@
 """Testy licznika wywołań modelu (`usage.jsonl`)."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -70,6 +70,38 @@ def test_entry_after_torn_line_is_kept(tmp_path: Path) -> None:
         file.write(b'{"component": "jar')
     usage.record("friday", 2, "ok")
     assert [entry["component"] for entry in usage.read()] == ["jarvis", "friday"]
+
+
+def test_recent_counts_today_and_seven_days(tmp_path: Path) -> None:
+    for days, component, outcome in [
+        (7, "friday", "ok"),  # za stary
+        (6, "friday", "ok"),
+        (1, "jarvis", "rate_limit"),
+        (0, "jarvis", "ok"),
+        (0, "report", "ok"),
+    ]:
+        moment = FIXED - timedelta(days=days)
+        UsageLog(tmp_path, clock=lambda moment=moment: moment).record(component, 1, outcome)
+
+    assert UsageLog(tmp_path, clock=lambda: FIXED).recent() == {
+        "today": {
+            "calls": 2,
+            "by_component": {"jarvis": 1, "report": 1},
+            "by_outcome": {"ok": 2},
+        },
+        "week": {
+            "calls": 4,
+            "by_component": {"friday": 1, "jarvis": 2, "report": 1},
+            "by_outcome": {"ok": 3, "rate_limit": 1},
+        },
+    }
+
+
+def test_recent_skips_entry_without_time(tmp_path: Path) -> None:
+    usage = UsageLog(tmp_path, clock=lambda: FIXED)
+    usage.path.write_text('{"component": "jarvis"}\n', encoding="utf-8")
+    empty = {"calls": 0, "by_component": {}, "by_outcome": {}}
+    assert usage.recent() == {"today": empty, "week": empty}
 
 
 def test_default_clock_has_timezone(tmp_path: Path) -> None:
