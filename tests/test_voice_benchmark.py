@@ -119,16 +119,18 @@ def test_bench_stt_per_model_first_call_median_and_wer() -> None:
         created.append((model, device))
         return stts[model]
 
+    short = Audio(b"\x00\x00" * 16000, 16000)  # 1 s
     audio = Audio(b"\x00\x00" * 32000, 16000)  # 2 s
-    clock = StepClock([0.0, 3.0, 0.0, 1.0] + [0.0, 8.0, 0.0, 2.0])
+    clock = StepClock([0.0, 3.0, 0.0, 0.5, 0.0, 1.0] + [0.0, 8.0, 0.0, 1.5, 0.0, 2.0])
     results = vb.bench_stt(
-        make_stt, ["tiny", "small"], "cpu", audio, "utwórz zadanie testowe", 1, clock
+        make_stt, ["tiny", "small"], "cpu", short, audio, "utwórz zadanie testowe", 1, clock
     )
 
     assert created == [("tiny", "cpu"), ("small", "cpu")]
-    assert [s.calls for s in stts.values()] == [2, 2]  # pierwsze wywołanie + powtórzenie
+    assert [s.calls for s in stts.values()] == [3, 3]  # pierwsze wywołanie + dwa nagrania
     tiny, small = results
     assert (tiny.model, tiny.first_s, tiny.transcribe_s, tiny.audio_s) == ("tiny", 3.0, 1.0, 2.0)
+    assert (tiny.short_s, small.short_s) == (0.5, 1.5)
     assert tiny.wer == pytest.approx(1 / 3)
     assert tiny.rtf == pytest.approx(0.5)
     assert (small.text, small.wer, small.rtf) == ("Utwórz zadanie testowe.", 0.0, 1.0)
@@ -187,9 +189,9 @@ def test_render_tts_table() -> None:
 
 
 def test_render_stt_table_escapes_pipe() -> None:
-    table = vb.render_stt_table([vb.SttResult("small", 4.0, 1.25, 5.0, "a | b", 0.5)])
+    table = vb.render_stt_table([vb.SttResult("small", 4.0, 0.75, 1.25, 5.0, "a | b", 0.5)])
     assert table.splitlines()[0].startswith("| Model | Pierwsze wywołanie [s] |")
-    assert "| small | 4.00 | 1.25 | 0.250 | 50% | a / b |" in table
+    assert "| small | 4.00 | 0.75 | 1.25 | 0.250 | 50% | a / b |" in table
 
 
 # --- dokument z wynikami ---
@@ -208,9 +210,16 @@ def test_doc_has_tts_results_table() -> None:
 
 def test_doc_has_stt_row_for_each_default_model() -> None:
     doc = _doc()
-    assert "| Model | Pierwsze wywołanie [s] | Rozpoznanie [s] | RTF | WER |" in doc
+    assert "| Model | Pierwsze wywołanie [s] | Krótkie polecenie [s] | Zdanie [s] |" in doc
     for model in vb.DEFAULT_MODELS:
         assert re.search(rf"^\| {model} \| [\d.]+ \| [\d.]+ \|", doc, re.MULTILINE), model
+
+
+def test_doc_has_gpu_and_cpu_rows_for_planned_models() -> None:
+    gpu, cpu = _doc().split("## STT na GPU")[1].split("## STT na CPU")
+    for section, models in ((gpu, ("small", "medium", "large-v3")), (cpu, ("small", "base"))):
+        for model in models:
+            assert re.search(rf"^\| {model} \| ([\d.]+ \| ){{4}}\d+% \|", section, re.MULTILINE)
 
 
 def test_doc_has_idle_cpu_of_wake_word() -> None:

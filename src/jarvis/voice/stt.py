@@ -15,7 +15,6 @@ import numpy.typing as npt
 
 from jarvis.config import (
     DEFAULT_STT_DEVICE,
-    DEFAULT_STT_MODEL,
     REPO_DIR,
     STT_GPU_COMPUTE_TYPES,
     Settings,
@@ -29,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 LANGUAGE = "pl"
 SAMPLE_RATE = 16000  # częstotliwość, której oczekuje Whisper
+GPU_MODEL = "medium"  # wybór na podstawie docs/voice-benchmark.md
+CPU_MODEL = "small"
 DOWNLOAD_DIR = REPO_DIR / "models" / "whisper"
 
 
@@ -71,6 +72,11 @@ def load_whisper_model(model: str, device: str, compute_type: str) -> WhisperLik
     return whisper
 
 
+def default_model(device: str) -> str:
+    """Model dobrany do urządzenia: `medium` na GPU, `small` na CPU."""
+    return CPU_MODEL if device == "cpu" else GPU_MODEL
+
+
 def default_compute_type(device: str) -> str:
     """Typ obliczeń dobrany do urządzenia: `float16` na GPU, `int8` na CPU."""
     return "int8" if device == "cpu" else "float16"
@@ -111,18 +117,20 @@ class Stt:
     """Rozpoznawanie mowy; model wczytywany leniwie przy pierwszym użyciu.
 
     Urządzenie `auto` oznacza GPU, a gdy ono zawiedzie (także w trakcie pracy) — CPU.
+    Bez podanego modelu i typu obliczeń oba są dobierane do urządzenia.
     """
 
     def __init__(
         self,
-        model: str = DEFAULT_STT_MODEL,
+        model: str | None = None,
         device: str = DEFAULT_STT_DEVICE,
         compute_type: str | None = None,
         loader: ModelLoader = load_whisper_model,
     ) -> None:
-        self._model_name = model
         self._auto = device == "auto"
         self._device = "cuda" if self._auto else device
+        self._default_model = model is None
+        self._model_name = model or default_model(self._device)
         self._compute_type = compute_type or default_compute_type(self._device)
         self._loader = loader
         self._model: WhisperLike | None = None
@@ -190,6 +198,8 @@ class Stt:
         )
         self._model = None
         self._device = "cpu"
+        if self._default_model:  # `medium` jest na CPU za wolny
+            self._model_name = default_model("cpu")
         if self._compute_type in STT_GPU_COMPUTE_TYPES:  # CPU ich nie obsługuje
             self._compute_type = default_compute_type("cpu")
 

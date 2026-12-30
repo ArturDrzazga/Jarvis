@@ -23,7 +23,6 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_FRIDAY_BRANCH = "main"
-DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "auto"
 DEFAULT_VAD_SILENCE_MS = 800
 DEFAULT_WAKE_ENGINE = "whisper"
@@ -66,7 +65,7 @@ class Settings:
     friday_branch: str
     log_level: str
     chat_model: str | None
-    stt_model: str
+    stt_model: str | None
     stt_device: str
     stt_compute_type: str | None
     vad_silence_ms: int
@@ -113,7 +112,7 @@ def load_settings(
         friday_branch=values.get("FRIDAY_BRANCH") or DEFAULT_FRIDAY_BRANCH,
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
         chat_model=_chat_model(values.get("JARVIS_CHAT_MODEL")),
-        stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
+        stt_model=values.get("JARVIS_STT_MODEL") or None,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         stt_compute_type=_stt_compute_type(values.get("JARVIS_STT_COMPUTE_TYPE")),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),

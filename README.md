@@ -92,7 +92,7 @@ cp .env.example .env
 | `FRIDAY_BRANCH` | gałąź, na której pracuje Friday; na innej `run` odmawia startu | `main` |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
 | `JARVIS_CHAT_MODEL` | model Claude do rozmowy i raportów (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
-| `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
+| `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | automatycznie: `medium` na GPU, `small` na CPU |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `auto` (karta NVIDIA, a gdy nie działa — procesor, z wpisem w logu), `cuda`, `cpu` | `auto` |
 | `JARVIS_STT_COMPUTE_TYPE` | typ obliczeń rozpoznawania mowy: `float16`, `int8_float16`, `bfloat16`, `int8_bfloat16` (tylko GPU), `int8`, `int8_float32`, `int16`, `float32` | automatycznie: `float16` na GPU, `int8` na CPU |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
@@ -287,8 +287,8 @@ Najpierw pobierz głos Piper (raz):
 uv run python scripts/download_models.py
 ```
 
-Model rozpoznawania mowy pobiera się sam przy pierwszym użyciu (`small` to ok. 460 MB). Oba
-trafiają do `models/`.
+Model rozpoznawania mowy pobiera się sam przy pierwszym użyciu (na karcie NVIDIA
+`medium`, ok. 1,5 GB; na procesorze `small`, ok. 460 MB). Oba trafiają do `models/`.
 
 Samo mówienie działa bez usługi:
 

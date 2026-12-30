@@ -1,9 +1,11 @@
 """Pomiar wydajności głosu: czas TTS (Piper) i STT (faster-whisper) dla kilku modeli.
 
 Uruchomienie: `uv run python scripts/voice_benchmark.py [--models tiny base small medium]
-[--device cpu] [--repeats 3]`. Wynik (tabele Markdown) trafia na standardowe wyjście.
+[--device cpu] [--compute-type int8] [--repeats 3]`. Wynik (tabele Markdown)
+trafia na standardowe wyjście.
 Z `--wake-seconds 60` mierzy tylko zużycie CPU przez nasłuch wake word (bez mikrofonu): silnik
 `--wake-engine whisper` (domyślny, na ciszy i przy ciągłej mowie) albo `openwakeword` (na ciszy).
+Pomiary uruchamiaj po kolei, bez innych programów obciążających kartę lub procesor.
 Modele Whisper są pobierane przy pierwszym użyciu, więc miarodajny jest drugi przebieg.
 """
 
@@ -33,6 +35,7 @@ TTS_TEXTS = {
     "więc jeśli planujesz spacer, najlepiej wybierz się po osiemnastej.",
 }
 STT_TEXT = TTS_TEXTS["średni"]
+SHORT_COMMAND = TTS_TEXTS["krótki"]
 DEFAULT_MODELS = ("tiny", "base", "small", "medium")
 WAKE_BLOCK_S = 0.08  # ramka openWakeWord
 WAKE_SAMPLE_RATE = 16000
@@ -80,6 +83,7 @@ class SttResult:
 
     model: str
     first_s: float
+    short_s: float
     transcribe_s: float
     audio_s: float
     text: str
@@ -154,19 +158,26 @@ def bench_stt(
     make_stt: SttFactory,
     models: Sequence[str],
     device: str,
+    short_audio: Audio,
     audio: Audio,
     reference: str,
     repeats: int,
     clock: Clock = time.perf_counter,
 ) -> list[SttResult]:
-    """Dla każdego modelu: pierwsze wywołanie (z wczytaniem), mediana rozpoznania i WER."""
+    """Dla każdego modelu: pierwsze wywołanie (z wczytaniem), mediany rozpoznania i WER.
+
+    `short_audio` to krótkie polecenie (sam czas), `audio` to zdanie wzorcowe `reference`.
+    """
     results = []
     for model in models:
         stt = make_stt(model, device)
         _, first_s = median_time(lambda stt=stt: stt.transcribe(audio), 1, clock)
+        _, short_s = median_time(lambda stt=stt: stt.transcribe(short_audio), repeats, clock)
         text, transcribe_s = median_time(lambda stt=stt: stt.transcribe(audio), repeats, clock)
         wer = word_error_rate(reference, text)
-        results.append(SttResult(model, first_s, transcribe_s, audio.duration_s, text, wer))
+        results.append(
+            SttResult(model, first_s, short_s, transcribe_s, audio.duration_s, text, wer)
+        )
     return results
 
 
@@ -219,12 +230,13 @@ def render_tts_table(first_s: float, results: Sequence[TtsResult]) -> str:
 def render_stt_table(results: Sequence[SttResult]) -> str:
     """Tabela Markdown z wynikami STT."""
     lines = [
-        "| Model | Pierwsze wywołanie [s] | Rozpoznanie [s] | RTF | WER | Rozpoznany tekst |",
-        "|---|---:|---:|---:|---:|---|",
+        "| Model | Pierwsze wywołanie [s] | Krótkie polecenie [s] | Zdanie [s] | RTF | WER "
+        "| Rozpoznany tekst |",
+        "|---|---:|---:|---:|---:|---:|---|",
     ]
     lines += [
-        f"| {r.model} | {r.first_s:.2f} | {r.transcribe_s:.2f} | {r.rtf:.3f} | {r.wer:.0%} "
-        f"| {r.text.replace('|', '/')} |"
+        f"| {r.model} | {r.first_s:.2f} | {r.short_s:.2f} | {r.transcribe_s:.2f} | {r.rtf:.3f} "
+        f"| {r.wer:.0%} | {r.text.replace('|', '/')} |"
         for r in results
     ]
     return "\n".join(lines)
@@ -254,11 +266,11 @@ def bench_real_wake(engine: str, seconds: float, device: str) -> str:
     return "\n\n".join(sections)
 
 
-def make_real_stt(model: str, device: str) -> SttLike:
-    """Prawdziwy moduł STT Jarvisa dla danego modelu i urządzenia."""
+def make_real_stt(model: str, device: str, compute_type: str | None = None) -> SttLike:
+    """Prawdziwy moduł STT Jarvisa dla danego modelu, urządzenia i typu obliczeń."""
     from jarvis.voice.stt import Stt
 
-    return Stt(model, device)
+    return Stt(model, device, compute_type)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -266,6 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Pomiar czasu TTS i STT.")
     parser.add_argument("--models", nargs="+", default=list(DEFAULT_MODELS))
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--compute-type", help="typ obliczeń STT (domyślnie dobrany do urządzenia)")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--wake-seconds", type=float, help="zmierz tylko nasłuch wake word")
     parser.add_argument("--wake-engine", choices=("whisper", "openwakeword"), default="whisper")
@@ -279,11 +292,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     tts = Tts()
     first_s, tts_results = bench_tts(tts, TTS_TEXTS, args.repeats)
-    stt_audio = tts.synthesize(STT_TEXT)
     stt_results = bench_stt(
-        make_real_stt, args.models, args.device, stt_audio, STT_TEXT, args.repeats
+        lambda model, device: make_real_stt(model, device, args.compute_type),
+        args.models,
+        args.device,
+        tts.synthesize(SHORT_COMMAND),
+        tts.synthesize(STT_TEXT),
+        STT_TEXT,
+        args.repeats,
     )
     print(f"System: {platform.platform()}, {platform.processor()}, urządzenie STT: {args.device}")
+    print(f"Typ obliczeń STT: {args.compute_type or 'domyślny dla urządzenia'}")
     print(f"Powtórzenia: {args.repeats} (mediana)\n")
     print("## TTS (Piper)\n")
     print(render_tts_table(first_s, tts_results))

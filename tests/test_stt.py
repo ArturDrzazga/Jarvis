@@ -238,6 +238,52 @@ def test_explicit_device_has_no_fallback(device: str) -> None:
     assert loads == [device]
 
 
+# --- model domyślny ---
+
+
+@pytest.mark.parametrize(
+    ("model", "device", "expected"),
+    [
+        (None, "cuda", "medium"),
+        (None, "auto", "medium"),
+        (None, "cpu", "small"),
+        ("large-v3", "cuda", "large-v3"),
+        ("base", "cpu", "base"),
+    ],
+)
+def test_default_model_matches_device(model: str | None, device: str, expected: str) -> None:
+    used: list[str] = []
+
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
+        used.append(name)
+        return FakeModel(["ok"])
+
+    Stt(model, device, loader=loader).load()
+    assert used == [expected]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        (None, [("medium", "cuda", "float16"), ("small", "cpu", "int8")]),
+        ("medium", [("medium", "cuda", "float16"), ("medium", "cpu", "int8")]),  # wybór Artura
+    ],
+)
+def test_fallback_to_cpu_uses_lighter_default_model(
+    model: str | None, expected: list[tuple[str, str, str]]
+) -> None:
+    used: list[tuple[str, str, str]] = []
+
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
+        used.append((name, device, compute_type))
+        if device == "cuda":
+            raise RuntimeError("brak karty")
+        return FakeModel(["ok"])
+
+    assert Stt(model, "auto", loader=loader).transcribe(AUDIO) == "ok"
+    assert used == expected
+
+
 # --- typ obliczeń ---
 
 
