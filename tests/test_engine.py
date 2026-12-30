@@ -104,10 +104,18 @@ def test_default_prompt_forbids_saying_own_name() -> None:
 
 
 def test_default_prompt_describes_proposals() -> None:
-    assert "propozycję narzędziem propose_task" in DEFAULT_SYSTEM_PROMPT
-    assert "create_task używaj tylko wtedy, gdy użytkownik wyraźnie" in DEFAULT_SYSTEM_PROMPT
+    assert "zlecasz agentom narzędziem delegate" in DEFAULT_SYSTEM_PROMPT
+    assert "Narzędzia propose_task używaj, gdy użytkownik chce odłożyć" in DEFAULT_SYSTEM_PROMPT
+    assert "create_task tylko wtedy, gdy użytkownik wyraźnie" in DEFAULT_SYSTEM_PROMPT
     assert "Nigdy nie uruchamiasz zadania" in DEFAULT_SYSTEM_PROMPT
     assert "propose_run" in DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_describes_dispatching() -> None:
+    assert "gdy nie padają słowa „zadanie” ani „zaproponuj”" in DEFAULT_SYSTEM_PROMPT
+    assert "Sam napisz tytuł, cel i kryteria" in DEFAULT_SYSTEM_PROMPT
+    assert "najwyżej jednym pytaniem" in DEFAULT_SYSTEM_PROMPT
+    assert "rób od razu, bez propozycji" in DEFAULT_SYSTEM_PROMPT
 
 
 def test_default_prompt_limits_remembering() -> None:
@@ -139,6 +147,7 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
         [
             "WebSearch",
             "WebFetch",
+            "mcp__jarvis__delegate",
             "mcp__jarvis__propose_task",
             "mcp__jarvis__propose_run",
             "mcp__jarvis__create_task",

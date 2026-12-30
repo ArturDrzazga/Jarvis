@@ -289,6 +289,10 @@ class FridayRunner:
         if repo:
             self._check_fn(self.workdir, self.branch, paused)
 
+    def check_repo(self) -> None:
+        """Sprawdź gałąź i czystość drzewa dla nowego zadania; inaczej `RunRefusedError`."""
+        self._check_fn(self.workdir, self.branch, False)
+
     async def run(self, task_id: str) -> RunResult:
         """Wykonaj zadanie `todo` albo wznów zadanie wstrzymane przez limit.
 

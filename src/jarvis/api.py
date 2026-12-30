@@ -33,6 +33,8 @@ from jarvis.inbox import (
     ProposalDecidedError,
     ProposalFormatError,
     ProposalNotFoundError,
+    TaskDraft,
+    parse_delegation,
     parse_run_target,
     parse_task_draft,
 )
@@ -48,6 +50,7 @@ from jarvis.review import Reviewer
 from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
 from jarvis.secret_filter import SecretFilter
 from jarvis.tasks import (
+    DEFAULT_AGENT,
     STATUSES,
     InvalidTransitionError,
     Task,
@@ -258,7 +261,7 @@ def _protected_router(
     # kliknięcia nie utworzą dwóch zadań ani nie odrzucą propozycji w trakcie zatwierdzania.
     @router.post("/inbox/{proposal_id}/approve")
     async def approve_proposal(proposal_id: str) -> dict[str, Any]:
-        """Zatwierdź propozycję: `task` tworzy zadanie, `run` przekazuje je Fridayowi.
+        """Zatwierdź propozycję: `task` tworzy zadanie, `run` uruchamia, `delegate` robi oba.
 
         Gdy skutku nie da się wykonać (np. brudne repo), propozycja zostaje `pending`.
         """
@@ -361,6 +364,8 @@ def _approve(
     elif proposal.type == "task":
         task = _create_proposed_task(store, proposal)
         _inbox_call(inbox.approve, proposal_id)
+    elif proposal.type == "delegate":
+        task, run = _delegate(inbox, store, queue, proposal)
     else:
         try:
             task_id = parse_run_target(proposal.content)
@@ -377,10 +382,36 @@ def _approve(
 def _create_proposed_task(store: TaskStore, proposal: Proposal) -> Task:
     """Utwórz zadanie `todo` z propozycji; niepoprawna treść → 409."""
     try:
-        draft = parse_task_draft(proposal.content)
-        return store.create(draft.title, draft.goal, draft.criteria, draft.notes)
+        return _create_task(store, parse_task_draft(proposal.content))
     except ValueError as exc:  # także ProposalContentError
         raise HTTPException(409, str(exc)) from None
+
+
+def _create_task(store: TaskStore, draft: TaskDraft, agent: str = DEFAULT_AGENT) -> Task:
+    return store.create(draft.title, draft.goal, draft.criteria, draft.notes, agent=agent)
+
+
+def _delegate(
+    inbox: InboxStore, store: TaskStore, queue: RunQueue, proposal: Proposal
+) -> tuple[Task, dict[str, Any]]:
+    """Utwórz zadanie z propozycji `delegate` i od razu dodaj je do kolejki.
+
+    Niepoprawna treść albo repozytorium niegotowe do pracy → 409, bez zadania i bez decyzji.
+    """
+    created: list[Task] = []
+
+    def create() -> str:
+        task = _create_task(store, delegation.draft, delegation.agent)
+        created.append(task)
+        _inbox_call(inbox.approve, proposal.id)
+        return task.id
+
+    try:
+        delegation = parse_delegation(proposal.content)
+        run = queue.submit_new(create)
+    except (ValueError, RunRefusedError) as exc:  # ValueError: także ProposalContentError
+        raise HTTPException(409, str(exc)) from None
+    return created[0], run
 
 
 def proposal_detail(proposal: Proposal) -> dict[str, Any]:

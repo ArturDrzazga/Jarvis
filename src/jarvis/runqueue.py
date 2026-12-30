@@ -33,6 +33,10 @@ class TaskRunner(Protocol):
         """Rzuć wyjątek, gdy zadania nie można uruchomić; `repo` sprawdza też repozytorium."""
         ...
 
+    def check_repo(self) -> None:
+        """Rzuć wyjątek, gdy repozytorium nie jest gotowe na nowe zadanie."""
+        ...
+
     async def run(self, task_id: str) -> RunResult:
         """Wykonaj zadanie i zwróć wynik."""
         ...
@@ -93,17 +97,36 @@ class RunQueue:
         i tak sprawdza je `run`. `on_accept` jest wołane przed dodaniem do kolejki, a jego
         wyjątek je wstrzymuje. Metoda nie oddaje sterowania pętli zdarzeń.
         """
-        ahead = [*([self._current] if self._current else []), *self._waiting]
+        ahead = self._ahead()
         if any(item.task_id == task_id for item in ahead):
             raise RunRefusedError(DUPLICATE_TEXT.format(task_id=task_id))
         self._runner.check(task_id, repo=not ahead)
         if on_accept is not None:
             on_accept()
+        return self._add(task_id)
+
+    def submit_new(self, create: Callable[[], str]) -> dict[str, Any]:
+        """Utwórz zadanie przez `create` (zwraca jego ID) i dodaj je do kolejki; wynik jak `submit`.
+
+        Repozytorium jest sprawdzane przed `create`, na tych samych zasadach co w `submit`, więc
+        odmowa nie zostawia zadania. Metoda nie oddaje sterowania pętli zdarzeń.
+        """
+        if not self._ahead():
+            self._runner.check_repo()
+        return self._add(create())
+
+    def _ahead(self) -> list[QueuedRun]:
+        """Bieżące i czekające zadania."""
+        return [*([self._current] if self._current else []), *self._waiting]
+
+    def _add(self, task_id: str) -> dict[str, Any]:
+        """Dopisz przyjęte zadanie na koniec kolejki i w razie potrzeby wznów jej pracę."""
+        position = len(self._ahead())
         item = QueuedRun(secrets.token_hex(4), task_id)
         self._waiting.append(item)
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._drain())
-        return {**asdict(item), "position": len(ahead)}
+        return {**asdict(item), "position": position}
 
     def state(self) -> dict[str, Any]:
         """Bieżące zadanie z czasem trwania w sekundach, kolejka i ostatnie wyniki."""

@@ -20,7 +20,7 @@ usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvi
 - **Jarvis** rozmawia po polsku, może szukać w internecie (narzędzia wbudowane w Agent SDK)
   i prowadzi zadania jako notatki Markdown w vaulcie Obsidiana
   (`<vault>/20 Zadania/Aktywne/`, format w [`docs/task-format.md`](docs/task-format.md)).
-  Zadania i ich uruchomienie proponuje w `<vault>/00 Inbox/`
+  Rozpoznaje prośby o pracę i zleca ją agentom (dziś tylko Friday) propozycją w `<vault>/00 Inbox/`
   ([`docs/inbox-format.md`](docs/inbox-format.md)), a decyzję podejmuje użytkownik. Od razu
   tworzy zadanie tylko na wyraźne polecenie „utwórz zadanie”; sam nigdy żadnego nie uruchamia.
 - **Friday** to agent programistyczny. Na komendę bierze zadanie `todo`, pracuje w swoim
@@ -210,6 +210,7 @@ Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje
 
 | Propozycja | Po zatwierdzeniu |
 |---|---|
+| zlecenie (`delegate`) | powstaje zadanie i od razu rusza albo czeka w kolejce, na tych samych warunkach co `jarvis run` |
 | nowe zadanie (`task`) | powstaje zadanie `todo` |
 | uruchomienie zadania (`run`) | Friday zaczyna pracę albo zadanie czeka w kolejce, na tych samych warunkach co `jarvis run` |
 | inna sprawa (`other`) | zapisywana jest tylko decyzja |

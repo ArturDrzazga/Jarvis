@@ -510,3 +510,36 @@ def test_simultaneous_approvals_create_one_task(make_runner, store, inbox, usage
     responses = post_paths(app, *["/inbox/P-0001/approve"] * 5)
     assert sorted(response.status_code for response in responses) == [200, 409, 409, 409, 409]
     assert len(store.list()) == 1
+
+
+DELEGATE = "# Tytuł\n\nAgent: friday\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy"
+
+
+def test_approved_delegation_respects_start_conditions(
+    make_runner, store, inbox, usage, repo
+) -> None:
+    """Odmowa nie zostawia zadania, a ponowne kliknięcia nie tworzą drugiego."""
+    query = EditingQuery()
+    app = create_app(
+        object(),
+        make_runner(query),
+        store,
+        inbox,
+        usage,
+        EventLog(usage.path.parent),
+        ConversationLog(usage.path.parent),
+        NO_REPORTS,
+        TOKEN,
+    )
+    inbox.create("delegate", DELEGATE)
+    (repo / "nowy.txt").write_text("x\n", encoding="utf-8")
+    [refused] = post_paths(app, "/inbox/P-0001/approve")
+    assert refused.status_code == 409
+    assert "niezacommitowane zmiany" in refused.json()["detail"]
+    assert (inbox.get("P-0001").status, store.list(), query.calls) == ("pending", [], 0)
+
+    (repo / "nowy.txt").unlink()
+    responses = post_paths(app, *["/inbox/P-0001/approve"] * 3)
+    assert sorted(response.status_code for response in responses) == [200, 409, 409]
+    [task] = store.list()
+    assert (inbox.get("P-0001").status, task.status) == ("approved", "done")

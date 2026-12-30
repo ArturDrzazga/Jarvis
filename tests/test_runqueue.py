@@ -18,6 +18,7 @@ class FakeRunner:
 
     def __init__(self) -> None:
         self.checks: list[tuple[str, bool]] = []
+        self.repo_checks = 0
         self.started: list[str] = []
         self.cancelled: list[str] = []
         self.refusal: Exception | None = None
@@ -26,6 +27,11 @@ class FakeRunner:
 
     def check(self, task_id: str, repo: bool = True) -> None:
         self.checks.append((task_id, repo))
+        if self.refusal is not None:
+            raise self.refusal
+
+    def check_repo(self) -> None:
+        self.repo_checks += 1
         if self.refusal is not None:
             raise self.refusal
 
@@ -245,3 +251,38 @@ def test_broken_report_does_not_stop_the_queue(caplog: pytest.LogCaptureFixture)
 
     asyncio.run(scenario())
     assert "Nie udało się zgłosić wyniku T-0001" in caplog.text
+
+
+# --- nowe zadanie prosto do kolejki ---
+
+
+def test_new_task_is_created_and_queued() -> None:
+    async def scenario(runner: FakeRunner, queue: RunQueue) -> None:
+        first = queue.submit_new(lambda: "T-0001")
+        assert (first["task_id"], first["position"]) == ("T-0001", 0)
+        second = queue.submit_new(lambda: "T-0002")
+        assert (second["task_id"], second["position"]) == ("T-0002", 1)
+        assert runner.repo_checks == 1  # w trakcie pracy repozytorium sprawdza dopiero `run`
+        await settle()
+        await runner.finish()
+        await runner.finish()
+        assert runner.started == ["T-0001", "T-0002"]
+
+    play(scenario)
+
+
+def test_new_task_is_not_created_when_repo_is_not_ready() -> None:
+    async def scenario(runner: FakeRunner, queue: RunQueue) -> None:
+        created: list[str] = []
+
+        def create() -> str:
+            created.append("T-0001")
+            return "T-0001"
+
+        runner.refusal = RunRefusedError("brudne repo")
+        with pytest.raises(RunRefusedError):
+            queue.submit_new(create)
+        await settle()
+        assert (created, runner.started, queue.state()["queue"]) == ([], [], [])
+
+    play(scenario)

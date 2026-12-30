@@ -7,13 +7,14 @@ from typing import Any
 
 import pytest
 
+from jarvis.agents import AGENTS
 from jarvis.decisions import DecisionLog
-from jarvis.inbox import InboxStore, parse_run_target, parse_task_draft
+from jarvis.inbox import InboxStore, parse_delegation, parse_run_target, parse_task_draft
 from jarvis.memory import Memory
 from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
-from jarvis.tools import TOOL_NAMES, build_tools
+from jarvis.tools import DELEGATE_DESCRIPTION, DELEGATE_SCHEMA, TOOL_NAMES, build_tools
 
 NOW = datetime(2026, 12, 16, 10, 30)
 
@@ -68,6 +69,7 @@ def test_tool_names() -> None:
     )
     assert tuple(t.name for t in tools) == TOOL_NAMES
     assert TOOL_NAMES == (
+        "delegate",
         "propose_task",
         "propose_run",
         "create_task",
@@ -79,6 +81,37 @@ def test_tool_names() -> None:
         "record_decision",
         "update_preference",
     )
+
+
+def test_delegate_creates_only_proposal(store: TaskStore, inbox: InboxStore) -> None:
+    args = {"agent": "friday", "title": "Eksport", "goal": "PDF.", "criteria": "- [ ] test"}
+    result = call(store, "delegate", args)
+    assert "is_error" not in result
+    assert "P-0001: zlecenie dla friday (Eksport)" in text(result)
+    assert store.list() == []
+    [proposal] = inbox.list()
+    assert (proposal.type, proposal.status) == ("delegate", "pending")
+    delegation = parse_delegation(proposal.content)
+    assert (delegation.agent, delegation.draft.title) == ("friday", "Eksport")
+    assert (delegation.draft.goal, delegation.draft.criteria) == ("PDF.", "- [ ] test")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"agent": "zenon"}, {"agent": None}, {"title": "A\nB"}, {"goal": ""}, {"criteria": " "}],
+)
+def test_delegate_invalid_values(
+    store: TaskStore, inbox: InboxStore, change: dict[str, Any]
+) -> None:
+    args = {"agent": "friday", "title": "A", "goal": "g", "criteria": "c", **change}
+    assert call(store, "delegate", args)["is_error"] is True
+    assert inbox.list() == []
+
+
+def test_delegate_tells_model_about_every_agent() -> None:
+    assert DELEGATE_SCHEMA["properties"]["agent"]["enum"] == list(AGENTS) == ["friday"]
+    for agent in AGENTS.values():
+        assert f"- {agent.name}: {agent.description}" in DELEGATE_DESCRIPTION
 
 
 def test_propose_task_creates_only_proposal(store: TaskStore, inbox: InboxStore) -> None:
@@ -266,7 +299,7 @@ def test_no_tool_writes_to_profile(store: TaskStore, tmp_path: Path) -> None:
     args = {"title": "../../10 Profil/X", "goal": "g", "criteria": "c", "task_id": "T-0001"}
     args |= {"text": "../../10 Profil/X", "query": "krótko"}
     args |= {"request": "../../10 Profil/X", "decision": "../../10 Profil/X"}
-    args |= {"preference": "../../10 Profil/X"}
+    args |= {"preference": "../../10 Profil/X", "agent": "friday"}
     add_decision_template(tmp_path)
     for name in ("create_task", *TOOL_NAMES):
         assert "is_error" not in call(store, name, args)

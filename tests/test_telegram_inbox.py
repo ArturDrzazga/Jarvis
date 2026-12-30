@@ -192,6 +192,11 @@ def _buttons(call: Any) -> list[str]:
             {"run": {"task_id": "T-0002", "position": 2}},
             "✅ Zatwierdzona. T-0002 czeka w kolejce, zadań przed nim: 2.",
         ),
+        (
+            "approve",
+            {"task": {"id": "T-0004"}, "run": {"task_id": "T-0004", "position": 0}},
+            "✅ Zatwierdzona. Utworzono zadanie T-0004. Friday zaczyna T-0004.",
+        ),
     ],
 )
 def test_click_decides_and_updates_message(action: str, reply: dict[str, Any], result: str) -> None:
@@ -320,6 +325,14 @@ def test_inbox_shows_pending_with_buttons() -> None:
     assert (first.chat_id, first.text, _buttons(first)) == (OWNER, PROPOSAL_TEXT, BUTTONS)
     assert second.text == "Propozycja P-0003: uruchomienie zadania\n\nT-0001"
     assert _buttons(second) == ["inbox:approve:P-0003", "inbox:reject:P-0003"]
+
+
+def test_delegation_shows_agent_and_task() -> None:
+    content = "# Tytuł\n\nAgent: friday\n\n## Cel\n\nCel.\n\n## Kryteria ukończenia\n\n- testy"
+    client = FakeClient(_proposal(type="delegate", content=content))
+    [sent] = _feed(client, _inbox_command()).calls
+    assert sent.text == f"Propozycja P-0001: zlecenie\n\n{content}"
+    assert _buttons(sent) == BUTTONS
 
 
 def test_empty_inbox_is_reported() -> None:

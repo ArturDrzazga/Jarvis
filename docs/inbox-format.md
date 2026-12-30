@@ -34,7 +34,7 @@ Raport dzienny można zapisać jako PDF.
 | Pole | Wymagane | Wartości |
 |---|---|---|
 | `id` | tak | `P-` i cztery cyfry, np. `P-0001`; unikalny w Inboxie i archiwum |
-| `type` | tak | `task`, `run`, `other` |
+| `type` | tak | `task`, `run`, `delegate`, `other` |
 | `status` | tak | `pending`, `approved`, `rejected` |
 | `created` | tak | czas lokalny utworzenia, `YYYY-MM-DDTHH:MM:SS` |
 | `decided` | po decyzji | czas lokalny decyzji, `YYYY-MM-DDTHH:MM:SS`; puste, dopóki `status` to `pending` |
@@ -51,6 +51,7 @@ Raport dzienny można zapisać jako PDF.
 |---|---|
 | `task` | utworzenie nowego zadania |
 | `run` | uruchomienie istniejącego zadania |
+| `delegate` | zlecenie agentowi: utworzenie zadania i od razu jego uruchomienie |
 | `other` | cokolwiek innego |
 
 ## Statusy
@@ -77,6 +78,8 @@ Zatwierdzenie przez usługę wymaga treści, z której wiadomo, co zrobić:
   (obie wymagane) oraz opcjonalnie `## Notatki`. Innych nagłówków `## ` nie może być.
 - **`run`** — treść zaczyna się od identyfikatora zadania, np. `T-0001 — dodać eksport do PDF`.
   Reszta to opis dla użytkownika.
+- **`delegate`** — jak `task`, ale pod tytułem jest linia `Agent: friday` z nazwą agenta z rejestru
+  (`src/jarvis/agents.py`).
 - **`other`** — dowolna treść.
 
 ## Decyzja przez API
@@ -89,11 +92,12 @@ Zatwierdzenie przez usługę wymaga treści, z której wiadomo, co zrobić:
 | `POST /inbox/{id}/reject` | odrzuca, bez innych skutków |
 
 Skutek zatwierdzenia: `task` tworzy zadanie `todo`, `run` uruchamia zadanie na tych samych warunkach
-co `jarvis run`, `other` tylko zapisuje decyzję. Odpowiedź ma pola `proposal`, `task` (utworzone
-zadanie albo `null`) i `run` (`run_id`, `task_id` i `position`, czyli liczba zadań przed nim, albo
-`null`). Praca trwa w tle; jej stan i wynik podaje `GET /runner`.
+co `jarvis run`, `delegate` robi jedno i drugie, `other` tylko zapisuje decyzję. Odpowiedź ma pola
+`proposal`, `task` (utworzone zadanie albo `null`) i `run` (`run_id`, `task_id` i `position`, czyli
+liczba zadań przed nim, albo `null`). Praca trwa w tle; jej stan i wynik podaje `GET /runner`.
 
 Jeśli skutku nie da się wykonać (zła treść, brak zadania, zadanie już w kolejce, niezacommitowane
-zmiany), odpowiedź to błąd z wyjaśnieniem, a propozycja zostaje `pending`. Propozycja `run` staje się
+zmiany), odpowiedź to błąd z wyjaśnieniem, a propozycja zostaje `pending`. Odmowa `delegate` nie
+zostawia zadania, bo repozytorium jest sprawdzane przed jego utworzeniem. Propozycja `run` staje się
 `approved` w chwili przyjęcia do kolejki, więc późniejsza odmowa startu lub błąd pracy nie cofa
-decyzji.
+decyzji. Tak samo jest z `delegate`, a zadanie, które nie ruszyło, zostaje `todo`.

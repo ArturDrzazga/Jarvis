@@ -2,7 +2,12 @@
 // Korzysta z `byId`, `callApi`, `showError` i `ApiError` z app.js.
 "use strict";
 
-const PROPOSAL_TYPES = { task: "Nowe zadanie", run: "Uruchomienie zadania", other: "Inna sprawa" };
+const PROPOSAL_TYPES = {
+  task: "Nowe zadanie",
+  run: "Uruchomienie zadania",
+  delegate: "Zlecenie",
+  other: "Inna sprawa",
+};
 const DECISIONS = { approved: "✅ Zatwierdzona", rejected: "❌ Odrzucona" };
 
 const deciding = new Set(); // propozycje, dla których trwa żądanie; ich przyciski są zablokowane
@@ -71,7 +76,7 @@ function pendingCard(proposal) {
     textElement("p", "proposal-meta", proposalMeta(proposal, shortTime(proposal.created))),
   );
   if (text) card.append(textElement("p", "task-text", text));
-  if (proposal.type === "run") {
+  if (proposal.type === "run" || proposal.type === "delegate") {
     const warning = "Po zatwierdzeniu Friday od razu dostanie to zadanie i zużyje limit subskrypcji.";
     card.append(textElement("p", "muted", warning));
   }
@@ -151,14 +156,16 @@ async function decide(proposalId, action) {
   }
 }
 
-/** Skutek zatwierdzenia: utworzone zadanie albo miejsce w kolejce Fridaya. */
+/** Skutek zatwierdzenia: utworzone zadanie, miejsce w kolejce Fridaya albo jedno i drugie. */
 function approvalText({ task, run }) {
-  if (task) return `zatwierdzona. Utworzono zadanie ${task.id}.`;
+  const parts = ["zatwierdzona."];
+  if (task) parts.push(`Utworzono zadanie ${task.id}.`);
   if (run?.position) {
-    return `zatwierdzona. ${run.task_id} czeka w kolejce. Zadań przed nim: ${run.position}.`;
+    parts.push(`${run.task_id} czeka w kolejce. Zadań przed nim: ${run.position}.`);
+  } else if (run) {
+    parts.push(`Friday zaczyna ${run.task_id}.`);
   }
-  if (run) return `zatwierdzona. Friday zaczyna ${run.task_id}.`;
-  return "zatwierdzona.";
+  return parts.join(" ");
 }
 
 // --- zdarzenia ---

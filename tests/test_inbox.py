@@ -11,6 +11,7 @@ from jarvis.inbox import (
     KNOWN_FIELDS,
     PROPOSAL_STATUSES,
     PROPOSAL_TYPES,
+    Delegation,
     InboxStore,
     Proposal,
     ProposalContentError,
@@ -18,7 +19,9 @@ from jarvis.inbox import (
     ProposalFormatError,
     ProposalNotFoundError,
     TaskDraft,
+    format_delegation,
     format_task_draft,
+    parse_delegation,
     parse_proposal,
     parse_run_target,
     parse_task_draft,
@@ -390,6 +393,19 @@ def test_bad_task_draft_is_rejected(content: str) -> None:
 def test_task_draft_round_trip(notes: str) -> None:
     draft = TaskDraft("Tytuł", "Cel.\n\n### Szczegóły\n\nx", "- testy", notes)
     assert parse_task_draft(format_task_draft(draft)) == draft
+
+
+@pytest.mark.parametrize("notes", ["", "Uwaga."])
+def test_delegation_round_trip(notes: str) -> None:
+    delegation = Delegation("friday", TaskDraft("Tytuł", "Cel.\n\nAgent: x", "- testy", notes))
+    content = format_delegation(delegation)
+    assert content.startswith("# Tytuł\n\nAgent: friday\n\n## Cel\n")
+    assert parse_delegation(content) == delegation
+
+
+def test_delegation_to_unknown_agent_is_rejected() -> None:
+    with pytest.raises(ProposalContentError, match="Dostępni: friday"):
+        format_delegation(Delegation("zenon", TaskDraft("Tytuł", "Cel.", "- testy")))
 
 
 @pytest.mark.parametrize("content", ["T-0007", "\nT-0007 — opis i T-0008", "T-0007: opis"])

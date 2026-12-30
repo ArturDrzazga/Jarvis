@@ -6,8 +6,15 @@ from typing import Any
 
 from claude_agent_sdk import SdkMcpTool, tool
 
+from jarvis.agents import AGENTS, describe_agents
 from jarvis.decisions import TEMPLATE_PATH, Decision, DecisionLog
-from jarvis.inbox import InboxStore, TaskDraft, format_task_draft
+from jarvis.inbox import (
+    Delegation,
+    InboxStore,
+    TaskDraft,
+    format_delegation,
+    format_task_draft,
+)
 from jarvis.memory import Memory
 from jarvis.preferences import PREFERENCE_LIMIT_CHARS, JarvisPreferences, PreferenceChange
 from jarvis.profile import ProfileReader
@@ -22,6 +29,7 @@ from jarvis.tasks import (
 
 SERVER_NAME = "jarvis"
 TOOL_NAMES = (
+    "delegate",
     "propose_task",
     "propose_run",
     "create_task",
@@ -36,9 +44,16 @@ TOOL_NAMES = (
 # `blocked` da się uruchomić tylko po przerwaniu przez limit; sprawdza to runner po zatwierdzeniu.
 RUNNABLE_STATUSES = ("todo", "blocked")
 
+DELEGATE_DESCRIPTION = (
+    "Zleć pracę agentowi. To domyślny sposób przekazywania pracy, także gdy użytkownik nie mówi "
+    "„zadanie” ani „zaproponuj”. Tytuł, cel i kryteria piszesz sam. Do Inboxu trafia jedna "
+    "propozycja, a po jej zatwierdzeniu przez użytkownika zadanie powstaje i od razu rusza. "
+    f"Agenci:\n{describe_agents()}"
+)
 PROPOSE_TASK_DESCRIPTION = (
-    "Zaproponuj zadanie dla Fridaya z celem i kryteriami. Propozycja trafia do Inboxu, a zadanie "
-    "powstaje dopiero, gdy użytkownik ją zatwierdzi. To domyślny sposób zgłaszania zadań."
+    "Zaproponuj zadanie do wykonania później, bez uruchamiania. Tylko gdy użytkownik chce je "
+    "odłożyć; w pozostałych przypadkach użyj delegate. Propozycja trafia do Inboxu, a zadanie "
+    "powstaje dopiero, gdy użytkownik ją zatwierdzi."
 )
 PROPOSE_RUN_DESCRIPTION = (
     "Zaproponuj uruchomienie istniejącego zadania. Propozycja trafia do Inboxu, a zadanie rusza "
@@ -46,7 +61,7 @@ PROPOSE_RUN_DESCRIPTION = (
 )
 CREATE_TASK_DESCRIPTION = (
     "Utwórz od razu zadanie dla Fridaya z celem i kryteriami. Tylko na wyraźne polecenie "
-    "użytkownika „utwórz zadanie”; w pozostałych przypadkach użyj propose_task."
+    "użytkownika „utwórz zadanie”; w pozostałych przypadkach użyj delegate."
 )
 READ_PROFILE_DESCRIPTION = (
     "Przeczytaj profil użytkownika: jego preferencje i informacje o nim. Użyj, gdy odpowiedź "
@@ -82,6 +97,14 @@ TASK_PROPERTIES: dict[str, Any] = {
         "type": "string",
         "description": "Kryteria ukończenia jako lista Markdown (- [ ] ...).",
     },
+}
+DELEGATE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "agent": {"type": "string", "enum": list(AGENTS), "description": "Kto wykona pracę."},
+        **TASK_PROPERTIES,
+    },
+    "required": ["agent", "title", "goal", "criteria"],
 }
 PROPOSE_TASK_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -174,6 +197,10 @@ def build_tools(
     Żadne narzędzie nie uruchamia zadania ani nie zatwierdza propozycji.
     """
 
+    @tool("delegate", DELEGATE_DESCRIPTION, DELEGATE_SCHEMA)
+    async def delegate(args: dict[str, Any]) -> dict[str, Any]:
+        return delegate_result(inbox, args)
+
     @tool("propose_task", PROPOSE_TASK_DESCRIPTION, PROPOSE_TASK_SCHEMA)
     async def propose_task(args: dict[str, Any]) -> dict[str, Any]:
         return propose_task_result(inbox, args)
@@ -215,6 +242,7 @@ def build_tools(
         return update_preference_result(preferences, args)
 
     return [
+        delegate,
         propose_task,
         propose_run,
         create_task,
@@ -228,13 +256,22 @@ def build_tools(
     ]
 
 
+def delegate_result(inbox: InboxStore, args: dict[str, Any]) -> dict[str, Any]:
+    """Zapisz w Inboxie zlecenie dla agenta; nieznany agent lub niepełna treść to błąd."""
+    delegation = Delegation(_text_arg(args, "agent"), _draft_arg(args))
+    try:
+        proposal = inbox.create("delegate", format_delegation(delegation))
+    except ValueError as exc:  # także ProposalContentError
+        return _error(str(exc))
+    return _text(
+        f"Zapisano propozycję {proposal.id}: zlecenie dla {delegation.agent} "
+        f"({delegation.draft.title}). Praca ruszy, gdy użytkownik ją zatwierdzi."
+    )
+
+
 def propose_task_result(inbox: InboxStore, args: dict[str, Any]) -> dict[str, Any]:
     """Zapisz w Inboxie propozycję zadania; niepełna lub błędna treść to błąd."""
-    draft = TaskDraft(
-        title=_text_arg(args, "title"),
-        goal=_text_arg(args, "goal"),
-        criteria=_text_arg(args, "criteria"),
-    )
+    draft = _draft_arg(args)
     try:
         proposal = inbox.create("task", format_task_draft(draft))
     except ValueError as exc:  # także ProposalContentError
@@ -369,6 +406,15 @@ def update_preference_result(
     except OSError as exc:
         return _error(f"Nie udało się zmienić preferencji: {exc.strerror or type(exc).__name__}.")
     return _text(f"{summary} Działa od następnej wiadomości. Zapisano też decyzję.")
+
+
+def _draft_arg(args: dict[str, Any]) -> TaskDraft:
+    """Zadanie z argumentów `title`, `goal` i `criteria`."""
+    return TaskDraft(
+        title=_text_arg(args, "title"),
+        goal=_text_arg(args, "goal"),
+        criteria=_text_arg(args, "criteria"),
+    )
 
 
 def _text_arg(args: dict[str, Any], name: str) -> str:
