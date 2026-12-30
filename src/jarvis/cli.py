@@ -259,6 +259,7 @@ def voice(
 
     client = make_client()
     client.source = "voice"
+    client.mode = "voice"
     try:
         client.health()
         if wake:

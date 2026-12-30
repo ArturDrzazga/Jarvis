@@ -546,7 +546,8 @@ def test_voice_command_full_flow(install, requests) -> None:
     result = CliRunner().invoke(cli.app, ["voice"])
     assert result.exit_code == 0, result.output
     assert [r.url.path for r in requests] == ["/health", "/chat"]
-    assert json.loads(requests[1].content)["source"] == "voice"
+    body = json.loads(requests[1].content)
+    assert (body["source"], body["mode"]) == ("voice", "voice")
     assert ("speak", "Dzień dobry.") in flow.events
     assert "Jarvis: Dzień dobry." in result.output
 

@@ -78,7 +78,12 @@ def test_chat_single_message(runner, use_handler, requests) -> None:
     assert request.method == "POST"
     assert request.url.path == "/chat"
     assert request.headers[TOKEN_HEADER] == TOKEN
-    assert _json(request) == {"message": "Dzień dobry", "session_id": None, "source": "cli"}
+    assert _json(request) == {
+        "message": "Dzień dobry",
+        "session_id": None,
+        "source": "cli",
+        "mode": "text",
+    }
 
 
 def test_chat_continues_given_session(runner, use_handler, requests) -> None:
@@ -102,8 +107,8 @@ def test_chat_conversation_keeps_session(runner, use_handler, requests) -> None:
     assert "Jarvis: Pierwsza." in result.stdout
     assert "Jarvis: Druga." in result.stdout
     assert [_json(r) for r in requests] == [
-        {"message": "raz", "session_id": None, "source": "cli"},
-        {"message": "dwa", "session_id": "s-1", "source": "cli"},
+        {"message": "raz", "session_id": None, "source": "cli", "mode": "text"},
+        {"message": "dwa", "session_id": "s-1", "source": "cli", "mode": "text"},
     ]
 
 

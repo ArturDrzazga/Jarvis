@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -67,6 +67,10 @@ PREFERENCES_HEADING = (
     "Preferencje Twojego zachowania ustalone z użytkownikiem. Są ważniejsze niż ogólny styl "
     "rozmowy, ale nie zmieniają zasad dotyczących zadań, pamięci i preferencji:"
 )
+VOICE_INSTRUCTION = (
+    "[Tryb głosowy, dotyczy tylko tej wiadomości: odpowiedz najwyżej 2 zdaniami, zwykłym tekstem. "
+    "Dłuższe wyjaśnienie podaj tylko wtedy, gdy użytkownik o nie prosi.]"
+)
 BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
 ALLOWED_TOOLS = (*BUILTIN_TOOLS, *(f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES))
@@ -85,6 +89,7 @@ MODEL_ERROR_TEXT = (
     "i spróbuj ponownie za chwilę."
 )
 
+type Mode = Literal["text", "voice"]  # jak użytkownik odbiera odpowiedź
 QueryFn = Callable[..., AsyncIterator[Any]]
 
 logger = logging.getLogger(__name__)
@@ -174,6 +179,13 @@ def with_section(system_prompt: str, heading: str, text: str) -> str:
     return f"{system_prompt}\n\n{heading}\n{text}"
 
 
+def with_mode(message: str, mode: Mode) -> str:
+    """Wiadomość dla modelu; w trybie `voice` z instrukcją krótkiej odpowiedzi na końcu."""
+    if mode == "voice":
+        return f"{message}\n\n{VOICE_INSTRUCTION}"
+    return message
+
+
 def build_options(
     system_prompt: str,
     server: McpSdkServerConfig,
@@ -241,8 +253,9 @@ class ConversationEngine:
         prompt = with_section(prompt, PREFERENCES_HEADING, self.preferences.prompt_text())
         return build_options(prompt, self.server, resume=session_id, model=self.model)
 
-    async def chat(self, message: str, session_id: str | None = None) -> Reply:
-        """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę.
+    async def chat(self, message: str, session_id: str | None = None, mode: Mode = "text") -> Reply:
+        """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę,
+        a `mode="voice"` prosi model o krótką odpowiedź.
 
         Wywołanie zapisuje wpis w liczniku także wtedy, gdy kończy się wyjątkiem.
         """
@@ -250,7 +263,7 @@ class ConversationEngine:
         outcome = OUTCOME_FAILURE
         started = time.perf_counter()
         try:
-            await self._run(turn, message, session_id)
+            await self._run(turn, with_mode(message, mode), session_id)
             reply = turn.reply()
             outcome = reply.outcome
         finally:

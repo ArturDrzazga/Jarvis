@@ -12,6 +12,7 @@ from jarvis.decisions import DecisionLog
 from jarvis.engine import (
     DEFAULT_SYSTEM_PROMPT,
     PREFERENCES_HEADING,
+    VOICE_INSTRUCTION,
     ConversationEngine,
     load_system_prompt,
 )
@@ -240,3 +241,17 @@ def test_missing_result_raises(tmp_path: Path) -> None:
     fake.messages = fake.messages[:1]
     with pytest.raises(RuntimeError):
         asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
+
+
+def test_text_mode_sends_message_unchanged(tmp_path: Path) -> None:
+    fake = FakeQuery()
+    asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
+    assert fake.calls[0][0] == "Cześć"
+
+
+def test_voice_mode_adds_short_answer_instruction(tmp_path: Path) -> None:
+    fake = FakeQuery()
+    asyncio.run(make_engine(tmp_path, fake).chat("Cześć", mode="voice"))
+    assert fake.calls[0][0] == f"Cześć\n\n{VOICE_INSTRUCTION}"
+    assert "najwyżej 2 zdaniami, zwykłym tekstem" in VOICE_INSTRUCTION
+    assert "tylko wtedy, gdy użytkownik o nie prosi" in VOICE_INSTRUCTION

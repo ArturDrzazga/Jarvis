@@ -151,10 +151,14 @@ class FakeChat:
 
     def __init__(self, *replies: dict[str, Any] | Exception) -> None:
         self.calls: list[tuple[str, str | None]] = []
+        self.modes: list[str | None] = []
         self._replies = iter(replies)
 
-    def __call__(self, message: str, session_id: str | None) -> dict[str, Any]:
+    def __call__(
+        self, message: str, session_id: str | None, mode: str | None = None
+    ) -> dict[str, Any]:
         self.calls.append((message, session_id))
+        self.modes.append(mode)
         reply = next(self._replies)
         if isinstance(reply, Exception):
             raise reply
@@ -426,6 +430,14 @@ def test_voice_message_is_transcribed_and_answered_with_text() -> None:
     assert session.sent == [(OWNER, "Piąta.")]
     assert _sent_voices(session) == []
     assert any(isinstance(call, SendChatAction) for call in session.calls)
+
+
+def test_only_voice_messages_use_voice_mode() -> None:
+    chat = FakeChat(_reply(), _reply())
+    voice = telegram.VoiceMessages(lambda data: "Hej")
+    _feed(_voice(), chat=chat, session=_voice_session(), voice=voice)
+    _feed(_message("Hej"), chat=chat)
+    assert chat.modes == ["voice", None]  # `None`: domyślny tryb klienta, czyli `text`
 
 
 def test_voice_reply_follows_text() -> None:

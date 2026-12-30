@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.conversations import ConversationLog, Source
 from jarvis.decisions import DecisionLog
-from jarvis.engine import ConversationEngine, Reply
+from jarvis.engine import ConversationEngine, Mode, Reply
 from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError
 from jarvis.guard import claude_settings_warnings, ensure_subscription_only
@@ -81,17 +81,21 @@ logger = logging.getLogger(__name__)
 class ChatEngine(Protocol):
     """To, czego usługa potrzebuje od silnika rozmowy (w testach atrapa)."""
 
-    async def chat(self, message: str, session_id: str | None = None) -> Reply:
+    async def chat(self, message: str, session_id: str | None = None, mode: Mode = "text") -> Reply:
         """Odpowiedz na wiadomość w nowej albo kontynuowanej rozmowie."""
         ...
 
 
 class ChatRequest(BaseModel):
-    """Wiadomość użytkownika; `session_id` kontynuuje rozmowę, `source` trafia do jej zapisu."""
+    """Wiadomość użytkownika.
+
+    `session_id` kontynuuje rozmowę, `source` trafia do jej zapisu, a `mode` do silnika.
+    """
 
     message: str = Field(min_length=1)
     session_id: str | None = None
     source: Source = "cli"
+    mode: Mode = "text"
 
 
 class ChatResponse(BaseModel):
@@ -188,7 +192,7 @@ def _protected_router(
     @router.post("/chat")
     async def chat(request: ChatRequest) -> ChatResponse:
         """Jedna tura rozmowy z Jarvisem."""
-        reply = await engine.chat(request.message, request.session_id)
+        reply = await engine.chat(request.message, request.session_id, request.mode)
         conversations.record(
             request.source, request.message, reply.text, reply.outcome, reply.session_id
         )

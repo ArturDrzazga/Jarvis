@@ -41,10 +41,12 @@ class FakeEngine:
 
     def __init__(self, reply: Reply | None = None) -> None:
         self.calls: list[tuple[str, str | None]] = []
+        self.modes: list[str] = []
         self.reply = reply or Reply(session_id="sesja-1", text="Dzień dobry.")
 
-    async def chat(self, message: str, session_id: str | None = None) -> Reply:
+    async def chat(self, message: str, session_id: str | None = None, mode: str = "text") -> Reply:
         self.calls.append((message, session_id))
+        self.modes.append(mode)
         return self.reply
 
 
@@ -267,6 +269,23 @@ def test_chat_turn_is_recorded(
 
 def test_chat_unknown_source_is_422(client: TestClient, engine: FakeEngine) -> None:
     body = {"message": "Cześć", "source": "inne"}
+    assert client.post("/chat", json=body, headers=AUTH).status_code == 422
+    assert engine.calls == []
+
+
+@pytest.mark.parametrize(
+    ("body", "mode"), [({}, "text"), ({"mode": "text"}, "text"), ({"mode": "voice"}, "voice")]
+)
+def test_chat_mode_goes_to_engine(
+    client: TestClient, engine: FakeEngine, body: dict[str, str], mode: str
+) -> None:
+    client.post("/chat", json={"message": "Cześć", **body}, headers=AUTH)
+    assert engine.calls == [("Cześć", None)]
+    assert engine.modes == [mode]
+
+
+def test_chat_unknown_mode_is_422(client: TestClient, engine: FakeEngine) -> None:
+    body = {"message": "Cześć", "mode": "inne"}
     assert client.post("/chat", json=body, headers=AUTH).status_code == 422
     assert engine.calls == []
 
