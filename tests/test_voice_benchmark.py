@@ -7,7 +7,7 @@ import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -161,6 +161,16 @@ def test_bench_wake_feeds_silence_at_microphone_pace() -> None:
     assert result.total_share == pytest.approx(0.025)
 
 
+def test_bench_wake_repeats_given_sound() -> None:
+    fed: list[bytes] = []
+    detector = SimpleNamespace(feed=lambda pcm: bool(fed.append(pcm)))
+    first, second = b"\x01" * 2560, b"\x02" * 2560
+    clock = StepClock([1.0, 1.0])
+    sound = first + second + b"\x03" * 100  # niepełna ramka na końcu jest pomijana
+    vb.bench_wake(detector, 0.24, 4, lambda: 0.0, clock, lambda s: None, sound)
+    assert fed == [first, second, first]
+
+
 # --- tabele ---
 
 
@@ -207,6 +217,11 @@ def test_doc_has_idle_cpu_of_wake_word() -> None:
     doc = _doc()
     assert "| Czas nasłuchu [s] | Czas CPU [s] | Jeden wątek CPU | Cały procesor |" in doc
     assert re.search(r"^\| [\d.]+ \| [\d.]+ \| [\d.]+% \| [\d.]+% \|", doc, re.MULTILINE)
+
+
+def test_doc_has_cpu_of_whisper_wake_in_silence_and_speech() -> None:
+    for label in ("cisza", "ciągła mowa"):
+        assert re.search(rf"^\| {label} \| [\d.]+ \| [\d.]+ \| [\d.]+% \|", _doc(), re.MULTILINE)
 
 
 def test_doc_has_recommendation() -> None:

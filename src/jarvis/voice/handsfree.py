@@ -1,5 +1,6 @@
 """Tryb bez klawiatury: wake word → sygnał → rozmowa (nagranie → odpowiedź głosem)… → sen.
 
+Treść powiedziana od razu po imieniu („Jarvis, jaka jutro pogoda”) jest pierwszą wypowiedzią.
 Po wybudzeniu kolejne wypowiedzi nie wymagają wake worda. Jarvis zasypia po dłuższej ciszy
 albo na komendę „śpij”; uśpienie nie zmienia sesji rozmowy.
 
@@ -25,7 +26,9 @@ from jarvis.voice.speech import plain_words
 from jarvis.voice.tts import Audio, TtsError
 
 WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Ctrl+C kończy."
-LISTENING_TEXT = "Czekam na „hey Jarvis”…"
+LISTENING_TEXT = "Czekam na „{phrase}”…"
+DEFAULT_WAKE_PHRASE = "Jarvis"
+OPENWAKEWORD_PHRASE = "hey Jarvis"
 SERVICE_ERROR_TEXT = "Nie udało się, spróbuj jeszcze raz."
 MAX_SERVICE_ERRORS = 3  # tyle chwilowych błędów usługi z rzędu kończy tryb
 # Także pisownie, które Whisper daje dla tych samych słów („Dżarwis”, „spij”).
@@ -68,19 +71,22 @@ def signal_tone(frequency: int = SIGNAL_HZ) -> Audio:
 class HandsFreeLoop:
     """Maszyna stanów trybu `--wake`; kroki tury (nagranie, usługa, głos) wykonuje `voice`.
 
-    `wait_for_wake` blokuje do wykrycia wake word i zamyka po sobie mikrofon. Czuwanie trwa
+    `wait_for_wake` blokuje do wykrycia wake word, zamyka po sobie mikrofon i zwraca treść
+    wypowiedzianą razem z nim (pustą, gdy trzeba dopiero nagrać wypowiedź). Czuwanie trwa
     `awake_timeout_s` od wybudzenia albo od końca ostatniej odpowiedzi.
     """
 
     voice: VoiceLoop
-    wait_for_wake: Callable[[], None]
+    wait_for_wake: Callable[[], str]
     signal: Callable[[], None]
     sleep_signal: Callable[[], None]
     awake_timeout_s: float = DEFAULT_AWAKE_TIMEOUT_S
     clock: Callable[[], float] = time.monotonic
     session_id: str | None = None
+    wake_phrase: str = DEFAULT_WAKE_PHRASE  # do komunikatu na ekranie
     state: HandsFreeState = field(default=HandsFreeState.LISTENING, init=False)
     _audio: Audio | None = field(default=None, init=False)
+    _command: str = field(default="", init=False)  # treść wypowiedziana razem z wake wordem
     _sleep_heard: bool = field(default=False, init=False)  # „śpij” krótsze niż MIN_SPEECH_MS
     _reply: str = field(default="", init=False)
     _after_reply: HandsFreeState = field(default=HandsFreeState.RECORDING, init=False)
@@ -119,10 +125,10 @@ class HandsFreeLoop:
         return self.state
 
     def _listen(self) -> HandsFreeState:
-        """Czekaj na wake word."""
-        self.voice.echo(LISTENING_TEXT)
-        self.wait_for_wake()
-        return HandsFreeState.SIGNAL
+        """Czekaj na wake word; wypowiedziana z nim treść nie wymaga sygnału ani nagrania."""
+        self.voice.echo(LISTENING_TEXT.format(phrase=self.wake_phrase))
+        self._command = self.wait_for_wake()
+        return HandsFreeState.THINKING if self._command else HandsFreeState.SIGNAL
 
     def _play(self, signal: Callable[[], None]) -> None:
         """Odtwórz sygnał; bez dźwięku zostaje komunikat na ekranie."""
@@ -162,10 +168,8 @@ class HandsFreeLoop:
         return self._sleep_heard or self.voice.wants_rest(text)
 
     def _think(self) -> HandsFreeState:
-        """Zamień nagranie na odpowiedź; pusty tekst pomiń, bez przedłużania czuwania."""
-        audio, self._audio = self._audio, None
-        assert audio is not None  # ustawione w stanie RECORDING
-        text = self.voice.hear(audio)
+        """Zamień wypowiedź na odpowiedź; pusty tekst pomiń, bez przedłużania czuwania."""
+        text = self._heard_text()
         if not text:
             return HandsFreeState.RECORDING
         if is_sleep_command(text):
@@ -180,6 +184,16 @@ class HandsFreeLoop:
         self._service_errors = 0
         self.session_id = reply.get("session_id") or self.session_id
         return self._say(self.voice.shorten(reply["text"]))
+
+    def _heard_text(self) -> str:
+        """Tekst wypowiedzi: treść spod wake worda (już rozpoznana) albo nagranie."""
+        if self._command:
+            text, self._command = self._command, ""
+            self.voice.echo(f"Ty: {text}")
+            return text
+        audio, self._audio = self._audio, None
+        assert audio is not None  # ustawione w stanie RECORDING
+        return self.voice.hear(audio)
 
     def _say(self, text: str, then: HandsFreeState = HandsFreeState.RECORDING) -> HandsFreeState:
         """Zaplanuj wypowiedź i stan po niej."""

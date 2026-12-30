@@ -36,6 +36,9 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.stt_model == "small"
     assert settings.stt_device == "cpu"
     assert settings.vad_silence_ms == 800
+    assert settings.wake_engine == "whisper"
+    assert settings.wake_stt_model == "base"
+    assert settings.wake_words == ("jarvis", "dżarwis", "dżarvis", "jarwis")
     assert settings.wake_threshold == 0.5
     assert settings.session_idle_min == 30
     assert settings.awake_timeout_s == 60
@@ -61,6 +64,9 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_STT_MODEL="medium",
         JARVIS_STT_DEVICE="CUDA",
         JARVIS_VAD_SILENCE_MS="1200",
+        JARVIS_WAKE_ENGINE="OpenWakeWord",
+        JARVIS_WAKE_STT_MODEL="tiny",
+        JARVIS_WAKE_WORDS="komputer, hej jarvis,",
         JARVIS_WAKE_THRESHOLD="0.7",
         JARVIS_SESSION_IDLE_MIN="45",
         JARVIS_AWAKE_TIMEOUT_S="90",
@@ -83,6 +89,9 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.stt_model == "medium"
     assert settings.stt_device == "cuda"
     assert settings.vad_silence_ms == 1200
+    assert settings.wake_engine == "openwakeword"
+    assert settings.wake_stt_model == "tiny"
+    assert settings.wake_words == ("komputer", "hej jarvis")
     assert settings.wake_threshold == 0.7
     assert settings.session_idle_min == 45
     assert settings.awake_timeout_s == 90
@@ -197,6 +206,9 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_STT_MODEL",
         "JARVIS_STT_DEVICE",
         "JARVIS_VAD_SILENCE_MS",
+        "JARVIS_WAKE_ENGINE",
+        "JARVIS_WAKE_STT_MODEL",
+        "JARVIS_WAKE_WORDS",
         "JARVIS_WAKE_THRESHOLD",
         "JARVIS_SESSION_IDLE_MIN",
         "JARVIS_AWAKE_TIMEOUT_S",
@@ -239,6 +251,16 @@ def test_invalid_awake_timeout_rejected(tmp_path: Path, timeout: str) -> None:
 def test_invalid_voice_max_sentences_rejected(tmp_path: Path, limit: str) -> None:
     with pytest.raises(ConfigError, match="JARVIS_VOICE_MAX_SENTENCES"):
         _load(tmp_path, JARVIS_VOICE_MAX_SENTENCES=limit)
+
+
+def test_unknown_wake_engine_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_WAKE_ENGINE.*openwakeword, whisper"):
+        _load(tmp_path, JARVIS_WAKE_ENGINE="siri")
+
+
+def test_wake_words_without_any_word_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_WAKE_WORDS"):
+        _load(tmp_path, JARVIS_WAKE_WORDS=" , ?")
 
 
 def test_expand_words_without_any_word_rejected(tmp_path: Path) -> None:

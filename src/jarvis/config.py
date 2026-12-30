@@ -26,6 +26,9 @@ DEFAULT_FRIDAY_BRANCH = "main"
 DEFAULT_STT_MODEL = "small"
 DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_VAD_SILENCE_MS = 800
+DEFAULT_WAKE_ENGINE = "whisper"
+DEFAULT_WAKE_STT_MODEL = "base"
+DEFAULT_WAKE_WORDS = ("jarvis", "dżarwis", "dżarvis", "jarwis")
 DEFAULT_WAKE_THRESHOLD = 0.5
 DEFAULT_AWAKE_TIMEOUT_S = 60
 DEFAULT_VOICE_MAX_SENTENCES = 2
@@ -33,6 +36,7 @@ DEFAULT_EXPAND_WORDS = ("tak", "rozwiń", "dalej")
 DEFAULT_SESSION_IDLE_MIN = 30
 DEFAULT_DAILY_REPORT_TIME = "21:00"
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
+WAKE_ENGINES = frozenset({"whisper", "openwakeword"})
 # Tylko aliasy objęte subskrypcją: `fable` i warianty `[1m]` mogą zużywać płatne kredyty.
 CHAT_MODELS = ("haiku", "sonnet", "opus")
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASS|HASLO|CREDENTIAL", re.IGNORECASE)
@@ -61,6 +65,9 @@ class Settings:
     stt_model: str
     stt_device: str
     vad_silence_ms: int
+    wake_engine: str
+    wake_stt_model: str
+    wake_words: tuple[str, ...]
     wake_threshold: float
     awake_timeout_s: int
     voice_max_sentences: int
@@ -103,10 +110,13 @@ def load_settings(
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
+        wake_engine=_wake_engine(values.get("JARVIS_WAKE_ENGINE") or DEFAULT_WAKE_ENGINE),
+        wake_stt_model=values.get("JARVIS_WAKE_STT_MODEL") or DEFAULT_WAKE_STT_MODEL,
+        wake_words=_words(values, "JARVIS_WAKE_WORDS", DEFAULT_WAKE_WORDS),
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
         awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
         voice_max_sentences=_voice_max_sentences(values.get("JARVIS_VOICE_MAX_SENTENCES")),
-        expand_words=_expand_words(values.get("JARVIS_EXPAND_WORDS")),
+        expand_words=_words(values, "JARVIS_EXPAND_WORDS", DEFAULT_EXPAND_WORDS),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
         daily_report_time=_daily_report_time(values.get("JARVIS_DAILY_REPORT_TIME")),
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
@@ -209,6 +219,15 @@ def _vad_silence_ms(raw: str | None) -> int:
     return silence_ms
 
 
+def _wake_engine(raw: str) -> str:
+    """Sprawdź silnik budzenia w `voice --wake`."""
+    engine = raw.lower()
+    if engine not in WAKE_ENGINES:
+        allowed = ", ".join(sorted(WAKE_ENGINES))
+        raise ConfigError(f"JARVIS_WAKE_ENGINE={raw!r} jest nieznane. Dozwolone: {allowed}.")
+    return engine
+
+
 def _wake_threshold(raw: str | None) -> float:
     """Sparsuj próg wykrycia wake word (liczba większa od 0 i mniejsza od 1)."""
     if not raw:
@@ -250,13 +269,14 @@ def _voice_max_sentences(raw: str | None) -> int:
     return limit
 
 
-def _expand_words(raw: str | None) -> tuple[str, ...]:
-    """Sparsuj słowa po „Rozwinąć?” (rozdzielone przecinkami), które proszą o resztę odpowiedzi."""
+def _words(values: Mapping[str, str], name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """Sparsuj listę słów rozdzielonych przecinkami ze zmiennej `name`."""
+    raw = values.get(name)
     if not raw:
-        return DEFAULT_EXPAND_WORDS
+        return default
     words = tuple(word.strip() for word in raw.split(",") if re.search(r"\w", word))
     if not words:
-        raise ConfigError(f"JARVIS_EXPAND_WORDS={raw!r} nie zawiera żadnego słowa.")
+        raise ConfigError(f"{name}={raw!r} nie zawiera żadnego słowa.")
     return words
 
 

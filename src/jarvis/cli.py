@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from jarvis.telegram import VoiceMessages
     from jarvis.voice.handsfree import HandsFreeLoop
     from jarvis.voice.ptt import VoiceLoop
+    from jarvis.voice.tts import Audio
+    from jarvis.voice.wake import WhisperWakeDetector
 
 MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
 MISSING_TELEGRAM_TEXT = (
@@ -249,7 +251,7 @@ def voice(
         bool, typer.Option("--vad", help="Kończ nagranie samo, gdy zamilkniesz.")
     ] = False,
     wake: Annotated[
-        bool, typer.Option("--wake", help="Bez klawiatury: czekaj na „hey Jarvis” (zawiera --vad).")
+        bool, typer.Option("--wake", help="Bez klawiatury: czekaj na „Jarvis” (zawiera --vad).")
     ] = False,
 ) -> None:
     """Rozmowa głosowa: Enter zaczyna i kończy nagranie (--vad: kończy je cisza)."""
@@ -301,18 +303,42 @@ def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
 
 
 def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
-    """Tryb `--wake`: detektor „hey Jarvis” i sygnał wokół pętli głosowej z VAD."""
+    """Tryb `--wake`: detektor imienia i sygnał wokół pętli głosowej z VAD."""
     from jarvis.voice import handsfree, ptt, tts, wake
 
     settings = load_settings()
-    detector = wake.WakeWordDetector(settings.wake_threshold)
+    voice = build_voice_loop(client, vad=True)
+    detector: wake.WakeDetector
+    if settings.wake_engine == "openwakeword":
+        detector = wake.WakeWordDetector(settings.wake_threshold)
+        phrase = handsfree.OPENWAKEWORD_PHRASE
+    else:
+        detector = build_whisper_wake(settings, voice.transcribe)
+        phrase = settings.wake_words[0].capitalize()
     listener = ptt.SoundDeviceRecorder(keep_audio=False)
     return handsfree.HandsFreeLoop(
-        voice=build_voice_loop(client, vad=True),
+        voice=voice,
         wait_for_wake=lambda: wake.wait_for_wake_word(listener, detector),
         signal=lambda: tts.play_sounddevice(handsfree.signal_tone()),
         sleep_signal=lambda: tts.play_sounddevice(handsfree.signal_tone(handsfree.SLEEP_SIGNAL_HZ)),
         awake_timeout_s=settings.awake_timeout_s,
+        wake_phrase=phrase,
+    )
+
+
+def build_whisper_wake(
+    settings: Settings, transcribe_command: Callable[[Audio], str]
+) -> WhisperWakeDetector:
+    """Detektor imienia z lekkim modelem STT, wczytanym od razu (pierwsze wezwanie nie czeka)."""
+    from jarvis.voice import stt, vad, wake
+
+    light = stt.Stt(settings.wake_stt_model, settings.stt_device)
+    light.load()
+    return wake.WhisperWakeDetector(
+        light.transcribe,
+        transcribe_command,
+        lambda: vad.SpeechEndDetector(settings.vad_silence_ms),
+        settings.wake_words,
     )
 
 

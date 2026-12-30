@@ -43,7 +43,7 @@ class World:
     `texts` to kolejne wypowiedzi; `None` i koniec listy oznaczają ciszę aż do zaśnięcia.
     """
 
-    def __init__(self, texts: list[str | None], wakes: int = 1) -> None:
+    def __init__(self, texts: list[str | None], wakes: int = 1, command: str = "") -> None:
         self.events: list[str] = []
         self.output: list[str] = []
         self.sessions: list[str | None] = []
@@ -51,12 +51,14 @@ class World:
         self._texts: Iterator[str | None] = iter(texts)
         self._text = ""
         self._wakes = wakes
+        self._command = command  # treść wypowiedziana razem z wake wordem
 
-    def wait_for_wake(self) -> None:
+    def wait_for_wake(self) -> str:
         self.events.append("wake")
         if self._wakes == 0:
             raise KeyboardInterrupt
         self._wakes -= 1
+        return self._command
 
     def signal(self) -> None:
         self.events.append("signal")
@@ -145,6 +147,29 @@ def test_next_utterance_after_reply_needs_no_wake_word() -> None:
     assert world.sessions == [None, "s1", "s1"]
 
 
+def test_command_said_with_name_is_first_utterance() -> None:
+    world = World(["dwa"], command="jaka jutro pogoda")
+    messages: list[str] = []
+
+    def chat(message: str, session_id: str | None) -> dict[str, Any]:
+        messages.append(message)
+        return world.chat(message, session_id)
+
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(chat=chat).run()
+    assert messages == ["jaka jutro pogoda", "dwa"]
+    assert "Ty: jaka jutro pogoda" in world.output
+    # Bez sygnału i nagrania; po odpowiedzi rozmowa trwa jak zwykle.
+    assert world.events == ["wake", "chat", "speak", *TURN, *SILENCE, "wake"]
+
+
+def test_sleep_command_said_with_name_puts_back_to_sleep() -> None:
+    world = World([], command="śpij")
+    with pytest.raises(KeyboardInterrupt):
+        world.loop().run()
+    assert world.events == ["wake", "speak", "sleep", "wake"]
+
+
 def test_silence_puts_to_sleep_and_session_survives() -> None:
     world = World(["raz", None, "dwa"], wakes=2)
     loop = world.loop()
@@ -153,7 +178,7 @@ def test_silence_puts_to_sleep_and_session_survives() -> None:
     awake = ["wake", "signal", *TURN, *SILENCE]
     assert world.events == [*awake, *awake, "wake"]
     assert world.sessions == [None, "s1"]
-    assert world.output[:2] == [handsfree.WAKE_INTRO_TEXT, handsfree.LISTENING_TEXT]
+    assert world.output[:2] == [handsfree.WAKE_INTRO_TEXT, "Czekam na „Jarvis”…"]
 
 
 @pytest.mark.parametrize("command", ["śpij", "Śpij.", "ŚPIJ!", "Jarvis, śpij", "Dżarwis, spij…"])
@@ -530,10 +555,11 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
 
     def wake_detector(threshold: float) -> Any:
         thresholds.append(threshold)
-        return SimpleNamespace(feed=lambda pcm: True)
+        return SimpleNamespace(feed=lambda pcm: True, command="")
 
     settings = SimpleNamespace(
         vad_silence_ms=800,
+        wake_engine="openwakeword",
         wake_threshold=0.7,
         awake_timeout_s=45,
         voice_max_sentences=2,
@@ -559,4 +585,65 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
     assert played_with == [0, 0]  # sygnał i odpowiedź
     assert loop.awake_timeout_s == 45
     assert thresholds == [0.7]
+    assert loop.wake_phrase == "hey Jarvis"
     assert sorted(keep) == [False, True]  # nasłuch nie zbiera nagrania
+
+
+def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Składanie z `cli`: lekki model szuka imienia, główny rozpoznaje treść po nim."""
+    loaded: list[tuple[str, str]] = []
+    heard: list[str] = []
+
+    class FakeStt:
+        def __init__(self, model: str, device: str) -> None:
+            self.model, self.device = model, device
+
+        @classmethod
+        def from_settings(cls, settings: Any) -> FakeStt:
+            return cls(settings.stt_model, settings.stt_device)
+
+        def load(self) -> None:
+            loaded.append((self.model, self.device))
+
+        def transcribe(self, audio: Audio) -> str:
+            heard.append(self.model)
+            return "Komputer, która godzina?"
+
+    class FakeRecorder:
+        def __init__(self, keep_audio: bool = True) -> None: ...
+
+        def start(self, on_block: Any = None) -> None:
+            on_block(SPEECH.pcm)
+
+        def stop(self) -> Audio:
+            return SPEECH
+
+    settings = SimpleNamespace(
+        vad_silence_ms=700,
+        wake_engine="whisper",
+        wake_stt_model="base",
+        wake_words=("komputer",),
+        stt_model="small",
+        stt_device="cpu",
+        awake_timeout_s=45,
+        voice_max_sentences=2,
+        expand_words=("tak",),
+    )
+    silences: list[int] = []
+
+    def new_vad(silence_ms: int) -> FakeDetector:
+        silences.append(silence_ms)
+        return FakeDetector()
+
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(ptt, "SoundDeviceRecorder", FakeRecorder)
+    monkeypatch.setattr(vad, "SpeechEndDetector", new_vad)
+    monkeypatch.setattr(stt, "Stt", FakeStt)
+    monkeypatch.setattr(tts, "Tts", lambda: SimpleNamespace())
+
+    loop = cli.build_hands_free_loop(make_client())
+    assert loaded == [("base", "cpu")]  # przed pierwszym wezwaniem
+    assert loop.wake_phrase == "Komputer"
+    assert loop.wait_for_wake() == "która godzina?"
+    assert heard == ["base", "small"]
+    assert set(silences) == {700}

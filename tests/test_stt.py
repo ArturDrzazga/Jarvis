@@ -56,6 +56,15 @@ def test_transcribe_joins_segments() -> None:
     assert make_stt(model).transcribe(AUDIO) == "Utwórz zadanie testowe."
 
 
+def test_load_reads_model_once_before_first_use() -> None:
+    loads: list[tuple[str, str]] = []
+    speech_to_text = make_stt(FakeModel(["tekst"]), loads)
+    speech_to_text.load()
+    assert loads == [("base", "cpu")]
+    speech_to_text.transcribe(AUDIO)
+    assert len(loads) == 1
+
+
 def test_transcribe_uses_polish() -> None:
     model = FakeModel(["tekst"])
     make_stt(model).transcribe(AUDIO)

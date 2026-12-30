@@ -11,36 +11,42 @@ i modele. Trwa ok. 15 minut.
 4. Terminal 1: `uv run jarvis serve`.
 5. Terminal 2: `uv run jarvis voice --wake`.
 
-Po słowach „hey Jarvis” poczekaj na sygnał i dopiero wtedy mów. Dalsze wypowiedzi nie wymagają
-wake worda, dopóki Jarvis nie zaśnie (60 s ciszy albo „śpij”). Słowa wypowiedziane przed
-sygnałem nie są nagrywane. Pierwsza tura trwa dłużej, bo wczytują się modele mowy (przy pierwszym
+Powiedz pytanie od razu z imieniem albo samo „Jarvis” i poczekaj na sygnał. Dalsze wypowiedzi nie wymagają
+wake worda, dopóki Jarvis nie zaśnie (60 s ciszy albo „śpij”). Po samym
+„Jarvis” słowa wypowiedziane przed sygnałem nie są nagrywane. Pierwsza tura trwa dłużej, bo wczytują się modele mowy (przy pierwszym
 użyciu model rozpoznawania jest też pobierany).
 
 ## Scenariusz
 
 | Nr | Krok | Oczekiwany wynik | OK? |
 |---:|---|---|---|
-| 1 | Uruchom tryb i milcz przez minutę | Widać „Czekam na „hey Jarvis”…”, nic się nie włącza | |
+| 1 | Uruchom tryb i milcz przez minutę | Widać „Czekam na „Jarvis”…”, nic się nie włącza | |
 | 2 | Powiedz zwykłe zdanie bez wake word | Brak reakcji | |
-| 3 | Powiedz „hey Jarvis” | Krótki sygnał i komunikat „Słucham…” | |
+| 3 | Powiedz „Jarvis” | Krótki sygnał i komunikat „Słucham…” | |
 | 4 | Po sygnale zapytaj „Jakie mam zadania?” i zamilknij | Nagranie kończy się samo, widać „Ty: …” i „Jarvis: …”, słychać odpowiedź | |
-| 5 | Zaraz po odpowiedzi, bez „hey Jarvis”, zadaj pytanie nawiązujące do poprzedniego | Widać „Słucham…”, Jarvis odpowiada i pamięta rozmowę | |
+| 5 | Zaraz po odpowiedzi, bez „Jarvis”, zadaj pytanie nawiązujące do poprzedniego | Widać „Słucham…”, Jarvis odpowiada i pamięta rozmowę | |
 | 6 | Klaśnij albo stuknij w biurko, potem milcz | Brak odpowiedzi | |
-| 7 | Bez „hey Jarvis”: „Powiedz zdanie: hey Jarvis, dzień dobry” | Jarvis nie budzi się od własnego głosu | |
-| 8 | Powiedz „hey Jarvis”, gdy Jarvis mówi | Brak reakcji, wypowiedź trwa do końca | |
-| 9 | Po odpowiedzi milcz przez minutę | Niższy sygnał i „Czekam na „hey Jarvis”…” | |
-| 10 | „hey Jarvis”, potem pytanie o wcześniejszą rozmowę | Jarvis nadal ją pamięta | |
-| 11 | Powiedz „Jarvis, śpij” | „Dobrze”, niższy sygnał i „Czekam na „hey Jarvis”…” | |
-| 12 | „hey Jarvis”, a po sygnale samo „śpij” | To samo co w kroku 11 | |
+| 7 | Bez „Jarvis”: „Powiedz zdanie: Jarvis, dzień dobry” | Jarvis nie budzi się od własnego głosu | |
+| 8 | Powiedz „Jarvis”, gdy Jarvis mówi | Brak reakcji, wypowiedź trwa do końca | |
+| 9 | Po odpowiedzi milcz przez minutę | Niższy sygnał i „Czekam na „Jarvis”…” | |
+| 10 | „Jarvis”, potem pytanie o wcześniejszą rozmowę | Jarvis nadal ją pamięta | |
+| 11 | Powiedz „Jarvis, śpij” | „Dobrze”, niższy sygnał i „Czekam na „Jarvis”…” | |
+| 12 | „Jarvis”, a po sygnale samo „śpij” | To samo co w kroku 11 | |
 | 13 | Ctrl+C w trakcie nasłuchu | Program kończy się bez błędu | |
 | 14 | Zatrzymaj `jarvis serve`, uruchom `uv run jarvis voice --wake` | „Jarvis nie działa, uruchom `jarvis serve`.” | |
 | 15 | Poproś „Opowiedz dokładnie, w pięciu zdaniach, o Krakowie”, a po „Rozwinąć?” powiedz „tak” | Słychać 2 zdania i „Rozwinąć?”, na ekranie jest całość; po „tak” od razu reszta, bez nowego „Jarvis: …” | |
 | 16 | Powtórz krok 15, ale po „Rozwinąć?” zadaj inne pytanie | Zwykła odpowiedź na nowe pytanie | |
+| 17 | Uśpiony Jarvis: „Jarvis, jaka jutro pogoda?” jednym ciągiem | Bez sygnału: „Ty: jaka jutro pogoda?” i odpowiedź | |
+| 18 | Uśpiony Jarvis: jednym ciągiem polecenie dłuższe niż 3 s, zaczęte od „Jarvis” | „Ty: …” zawiera całe polecenie | |
+| 19 | Włącz radio albo film na 2 minuty | Jarvis się nie budzi (chyba że padnie jego imię) | |
 
 ## Gdy coś nie działa
 
-- Jarvis nie słyszy wezwania: obniż `JARVIS_WAKE_THRESHOLD` (np. 0.3).
-- Budzi się bez wezwania: podnieś próg (np. 0.7).
+- Jarvis nie słyszy wezwania: dopisz do `JARVIS_WAKE_WORDS` pisownię, którą daje model, albo ustaw
+  `JARVIS_WAKE_STT_MODEL=small` (dokładniejszy, ale wolniejszy).
+- Budzi się bez wezwania: skróć listę `JARVIS_WAKE_WORDS`.
+- Z `JARVIS_WAKE_ENGINE=openwakeword` wezwanie to „hey Jarvis”, a czułość ustawia
+  `JARVIS_WAKE_THRESHOLD` (0.3 czulej, 0.7 ostrożniej).
 - Zasypia za szybko albo za późno: zmień `JARVIS_AWAKE_TIMEOUT_S`.
 - Ignoruje samo „śpij”: słowo zostało źle rozpoznane, powiedz „Jarvis, śpij”.
 - Ignoruje krótkie „nie” (albo „tak”, gdy nie pytał „Rozwinąć?”): słowo trwało krócej niż 0,25 s, powiedz je wyraźniej.

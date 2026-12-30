@@ -52,12 +52,26 @@ Rozmiar modeli na dysku (`models/whisper/`): tiny 75 MB, base 142 MB, small 464 
 |---:|---:|---:|---:|
 | 60.0 | 3.31 | 5.5% | 0.46% |
 
-- Skrypt: `uv run python scripts/voice_benchmark.py --wake-seconds 60`, ten sam sprzęt co wyżej.
+- Skrypt: `uv run python scripts/voice_benchmark.py --wake-seconds 60 --wake-engine openwakeword`, ten sam sprzęt co wyżej.
 - Detektor (`jarvis.voice.wake.WakeWordDetector`) dostaje ciszę w tempie mikrofonu, ramka co
   80 ms. Mierzony jest czas CPU całego procesu, bez wczytania modelu. Model liczy każdą ramkę tak
   samo, niezależnie od tego, czy ktoś mówi.
 - Pomiar nie obejmuje samego przechwytywania dźwięku z mikrofonu (PortAudio).
 - Wniosek: nasłuch może działać stale. Analiza jest lokalna, bez połączeń sieciowych.
+
+## Budzenie imieniem (Whisper `base`, „Jarvis”) — zużycie CPU
+
+| Dźwięk | Czas nasłuchu [s] | Czas CPU [s] | Jeden wątek CPU | Cały procesor |
+|---|---:|---:|---:|---:|
+| cisza | 60.0 | 0.92 | 1.5% | 0.13% |
+| ciągła mowa | 60.0 | 108.00 | 180.0% | 15.00% |
+
+- Skrypt: `uv run python scripts/voice_benchmark.py --wake-seconds 60`, ten sam sprzęt, model na
+  `cpu` (float32). Mowa to zdania z tabeli TTS odtwarzane w kółko, bez imienia.
+- W ciszy działa tylko VAD. Model `base` włącza się dopiero, gdy ktoś mówi: sprawdza 3 s mowy,
+  a przy dłuższej wypowiedzi kolejne fragmenty co 2 s (1 s wspólna, żeby nie zgubić imienia).
+- Przy ciągłej mowie (np. włączony telewizor) nasłuch zajmuje średnio niecałe dwa wątki i nadąża za
+  mikrofonem. Jeśli to za dużo, wybierz `JARVIS_WAKE_ENGINE=openwakeword`.
 
 ## Rekomendacja
 

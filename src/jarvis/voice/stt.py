@@ -64,6 +64,10 @@ class Stt:
         """STT z modelem i urządzeniem z konfiguracji (`.env`)."""
         return cls(settings.stt_model, settings.stt_device, loader)
 
+    def load(self) -> None:
+        """Wczytaj model od razu (przy pierwszym użyciu także go pobierz)."""
+        self._get_model()
+
     def transcribe(self, audio: Audio) -> str:
         """Zamień audio na tekst (język polski). Nagranie bez mowy daje pusty tekst.
 

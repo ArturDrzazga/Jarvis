@@ -29,7 +29,7 @@ usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvi
 - Klienci nie mają własnej logiki: wysyłają tekst do usługi i wyświetlają odpowiedź.
 
 Głos działa w całości lokalnie: Piper (synteza), faster-whisper (rozpoznawanie mowy),
-Silero VAD (koniec wypowiedzi) i openWakeWord („hey Jarvis”). Nagranie nie opuszcza komputera.
+Silero VAD (koniec wypowiedzi) i budzenie na „Jarvis” (faster-whisper albo openWakeWord). Nagranie nie opuszcza komputera.
 Do usługi, a z niej do modelu, trafia tylko rozpoznany tekst.
 
 ## Wymagania
@@ -93,8 +93,11 @@ cp .env.example .env
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
-| `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
-| `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
+| `JARVIS_WAKE_ENGINE` | budzenie w `voice --wake`: `whisper` (samo „Jarvis”) albo `openwakeword` („hey Jarvis”) | `whisper` |
+| `JARVIS_WAKE_STT_MODEL` | lekki model, który szuka imienia (silnik `whisper`) | `base` |
+| `JARVIS_WAKE_WORDS` | słowa budzące po przecinku (silnik `whisper`) | `jarvis,dżarwis,dżarvis,jarwis` |
+| `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1, silnik `openwakeword`); wyższy = mniej fałszywych pobudek | `0.5` |
+| `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „Jarvis” | `60` |
 | `JARVIS_VOICE_MAX_SENTENCES` | tyle zdań odpowiedzi najwyżej mówi `voice`; po dłuższej pyta „Rozwinąć?” | `2` |
 | `JARVIS_EXPAND_WORDS` | odpowiedzi na „Rozwinąć?”, po których `voice` czyta resztę (po przecinku) | `tak,rozwiń,dalej` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
@@ -302,13 +305,14 @@ uv run jarvis voice --wake                                    # bez klawiatury
 |---|---|---|---|
 | `voice` | Enter | Enter | „koniec” + Enter albo Ctrl+C |
 | `voice --vad` | Enter | cisza po wypowiedzi | „koniec” + Enter albo Ctrl+C |
-| `voice --wake` | „hey Jarvis”, a w trakcie rozmowy sama mowa | cisza po wypowiedzi | Ctrl+C |
+| `voice --wake` | „Jarvis”, a w trakcie rozmowy sama mowa | cisza po wypowiedzi | Ctrl+C |
 
-W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Potem rozmowa
+W trybie `--wake` powiedz pytanie od razu z imieniem („Jarvis, jaka jutro pogoda?”) albo samo
+„Jarvis” i po krótkim sygnale mów dalej. Imienia szuka w mowie lekki model lokalny. Potem rozmowa
 trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mówi, mikrofon jest
 wyłączony, więc nie da się mu przerwać głosem.
 
-Jarvis zasypia (niższy sygnał) i znów czeka na „hey Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
+Jarvis zasypia (niższy sygnał) i znów czeka na „Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
 sekund nic nie powiesz albo gdy powiesz „śpij” lub „Jarvis, śpij”. Po ponownym wybudzeniu
 rozmowa trwa dalej, chyba że minęła przerwa z `JARVIS_SESSION_IDLE_MIN`. Dźwięki krótsze niż
 0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „nie”) może zostać zignorowane. Niezależnie

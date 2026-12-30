@@ -2,7 +2,8 @@
 
 Uruchomienie: `uv run python scripts/voice_benchmark.py [--models tiny base small medium]
 [--device cpu] [--repeats 3]`. Wynik (tabele Markdown) trafia na standardowe wyjście.
-Z `--wake-seconds 60` mierzy tylko zużycie CPU przez nasłuch wake word (na ciszy, bez mikrofonu).
+Z `--wake-seconds 60` mierzy tylko zużycie CPU przez nasłuch wake word (bez mikrofonu): silnik
+`--wake-engine whisper` (domyślny, na ciszy i przy ciągłej mowie) albo `openwakeword` (na ciszy).
 Modele Whisper są pobierane przy pierwszym użyciu, więc miarodajny jest drugi przebieg.
 """
 
@@ -176,13 +177,15 @@ def bench_wake(
     clock: Clock = time.perf_counter,
     cpu_clock: Clock = time.process_time,
     sleep: Callable[[float], None] = time.sleep,
+    sound: bytes = b"",
 ) -> WakeResult:
-    """Podawaj detektorowi ciszę w tempie mikrofonu i zmierz czas CPU procesu."""
-    block = bytes(int(WAKE_BLOCK_S * WAKE_SAMPLE_RATE) * SAMPLE_WIDTH)
+    """Podawaj detektorowi `sound` w kółko (domyślnie ciszę) w tempie mikrofonu; zmierz CPU."""
+    size = int(WAKE_BLOCK_S * WAKE_SAMPLE_RATE) * SAMPLE_WIDTH
+    blocks = [sound[i : i + size] for i in range(0, len(sound) - size + 1, size)] or [bytes(size)]
     start, cpu_start = clock(), cpu_clock()
     for i in range(1, round(seconds / WAKE_BLOCK_S) + 1):
         sleep(max(0.0, start + i * WAKE_BLOCK_S - clock()))
-        detector.feed(block)
+        detector.feed(blocks[(i - 1) % len(blocks)])
     return WakeResult(clock() - start, cpu_clock() - cpu_start, cores)
 
 
@@ -227,6 +230,30 @@ def render_stt_table(results: Sequence[SttResult]) -> str:
     return "\n".join(lines)
 
 
+def bench_real_wake(engine: str, seconds: float) -> str:
+    """Zmierz prawdziwy detektor i zwróć sekcje Markdown z wynikami."""
+    from jarvis.config import DEFAULT_STT_DEVICE, DEFAULT_WAKE_STT_MODEL
+    from jarvis.voice.stt import Stt, to_whisper_input
+    from jarvis.voice.tts import Tts
+    from jarvis.voice.vad import SpeechEndDetector
+    from jarvis.voice.wake import WakeWordDetector, WhisperWakeDetector
+
+    cores = os.cpu_count() or 1
+    if engine == "openwakeword":
+        result = bench_wake(WakeWordDetector(), seconds, cores)
+        return f"## Wake word (openWakeWord)\n\n{render_wake_table(result)}"
+    samples = to_whisper_input(Tts().synthesize(" ".join(TTS_TEXTS.values())))
+    speech = (samples * 32767).astype("int16").tobytes()
+    light = Stt(DEFAULT_WAKE_STT_MODEL, DEFAULT_STT_DEVICE)
+    light.load()
+    sections = [f"## Wake word (Whisper `{DEFAULT_WAKE_STT_MODEL}`, `{DEFAULT_STT_DEVICE}`)"]
+    for label, sound in (("Cisza", b""), ("Ciągła mowa", speech)):
+        detector = WhisperWakeDetector(light.transcribe, light.transcribe, SpeechEndDetector)
+        table = render_wake_table(bench_wake(detector, seconds, cores, sound=sound))
+        sections.append(f"{label}:\n\n{table}")
+    return "\n\n".join(sections)
+
+
 def make_real_stt(model: str, device: str) -> SttLike:
     """Prawdziwy moduł STT Jarvisa dla danego modelu i urządzenia."""
     from jarvis.voice.stt import Stt
@@ -241,13 +268,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--wake-seconds", type=float, help="zmierz tylko nasłuch wake word")
+    parser.add_argument("--wake-engine", choices=("whisper", "openwakeword"), default="whisper")
     args = parser.parse_args(argv)
 
     if args.wake_seconds is not None:
-        from jarvis.voice.wake import WakeWordDetector
-
-        result = bench_wake(WakeWordDetector(), args.wake_seconds, os.cpu_count() or 1)
-        print(f"## Wake word (openWakeWord)\n\n{render_wake_table(result)}")
+        print(bench_real_wake(args.wake_engine, args.wake_seconds))
         return 0
 
     from jarvis.voice.tts import Tts
