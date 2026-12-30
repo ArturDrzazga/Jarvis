@@ -69,8 +69,10 @@ korzysta z Twojego logowania claude.ai.
    ostrzega.
 
 Gdy skończy się limit subskrypcji, Jarvis odpowiada komunikatem (z godziną odnowienia, gdy jest znana), a
-zadanie Fridaya dostaje status `blocked` z powodem `limit`. Ponowne `jarvis run` wznawia tę
-samą sesję.
+zadanie Fridaya dostaje status `blocked` z powodem `limit`. Usługa sama wznawia tę samą sesję po
+odnowieniu limitu, a gdy jego czas nie jest znany, przy następnym starcie. Zadania ruszają po jednym,
+przez kolejkę. Można też nie czekać i użyć `jarvis run`. Wznowienie wymaga repozytorium bez zmian
+innych niż te, które zostawił Friday; `jarvis task unblock` je odwołuje.
 
 ## Konfiguracja (`.env`)
 

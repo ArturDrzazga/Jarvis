@@ -108,12 +108,14 @@ class Reply:
     """Odpowiedź Jarvisa, identyfikator sesji do kontynuacji rozmowy i wynik wywołania.
 
     `session_id` to `None`, gdy nowa rozmowa nie doszła do skutku (błąd przed wynikiem).
-    `outcome`: `ok`, `rate_limit` albo `model_error`.
+    `outcome`: `ok`, `rate_limit` albo `model_error`. `resets_at` to moment odnowienia limitu
+    (znacznik Unix), jeśli przy `rate_limit` jest znany.
     """
 
     session_id: str | None
     text: str
     outcome: str = OUTCOME_OK
+    resets_at: int | None = None
 
 
 class Turn:
@@ -125,13 +127,18 @@ class Turn:
         self.failed = False
         self.rate_limited = False
         self.resets_at: int | None = None
+        self._rejected = False
 
     def observe(self, item: object) -> None:
         """Zapamiętaj to, co ważne w wiadomości ze strumienia SDK."""
         if isinstance(item, RateLimitEvent):
             info = item.rate_limit_info
-            self.resets_at = info.resets_at or self.resets_at
-            self.rate_limited = self.rate_limited or info.status == "rejected"
+            rejected = info.status == "rejected"
+            # czas z odmowy jest ważniejszy niż z późniejszego zdarzenia o innym limicie
+            if info.resets_at and (rejected or not self._rejected):
+                self.resets_at = info.resets_at
+            self._rejected = self._rejected or rejected
+            self.rate_limited = self.rate_limited or rejected
         elif isinstance(item, AssistantMessage) and item.error is not None:
             self.failed = True
             self.rate_limited = self.rate_limited or item.error == "rate_limit"
@@ -159,7 +166,7 @@ class Turn:
             raise RuntimeError("SDK nie zwróciło wyniku rozmowy.")
         if self.rate_limited:
             text = RATE_LIMIT_TEXT.format(when=reset_hint(self.resets_at))
-            return Reply(self.session_id or None, text, OUTCOME_RATE_LIMIT)
+            return Reply(self.session_id or None, text, OUTCOME_RATE_LIMIT, self.resets_at)
         return Reply(self.session_id or None, MODEL_ERROR_TEXT, OUTCOME_MODEL_ERROR)
 
 

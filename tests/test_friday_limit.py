@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError, ResultMessage
 
-from jarvis.friday import FridayRunner, RunResult, limit_pause
+from jarvis.friday import FridayRunner, LimitPause, RunResult, limit_pause
 from jarvis.review import Reviewer, Verdict
 from jarvis.tasks import Task, TaskClaimError, TaskStore
 from jarvis.usage import UsageLog
@@ -119,7 +119,7 @@ def test_limit_blocks_task_with_reason_limit(store, usage, tmp_path, task_id) ->
     assert task.status == "blocked"
     assert "Friday: wstrzymano, powód: limit; sesja: friday-1;" in task.log
     assert task.log.splitlines()[-1].endswith("status: in_progress → blocked")
-    assert limit_pause(task) == (True, "friday-1")
+    assert limit_pause(task) == LimitPause("friday-1")
 
 
 def test_rerun_after_limit_resumes_session_and_finishes(store, usage, tmp_path, task_id) -> None:
@@ -139,14 +139,14 @@ def test_rerun_after_limit_resumes_session_and_finishes(store, usage, tmp_path, 
     assert "status: blocked → todo" in log
     assert "Friday: wznowienie po limicie (sesja: friday-1)" in log
     assert log.index("status: blocked → todo") < log.index("Friday: Dokończyłem.")
-    assert limit_pause(task) == (False, None)
+    assert limit_pause(task) is None
 
 
 def test_rerun_after_reviewer_limit_resumes_and_commits(store, usage, tmp_path, task_id) -> None:
     reviewer = FakeReviewer(Verdict("rate_limit", False, "Limit wyczerpany.", None))
     first = make_runner(store, usage, tmp_path, SequenceQuery([result("Zrobione.")]), reviewer)
     assert run(first, task_id).status == "blocked"
-    assert limit_pause(store.get(task_id)) == (True, "friday-1")
+    assert limit_pause(store.get(task_id)) == LimitPause("friday-1")
 
     reviewer = FakeReviewer(Verdict("ok", True, APPROVE, "rev-1"))
     query = SequenceQuery([result("Wszystko gotowe.")])
@@ -160,7 +160,7 @@ def test_limit_without_session_restarts_fresh(store, usage, tmp_path, task_id) -
     run(make_runner(store, usage, tmp_path, SequenceQuery([limited(session_id="")])), task_id)
     task = store.get(task_id)
     assert "sesja: -;" in task.log
-    assert limit_pause(task) == (True, None)
+    assert limit_pause(task) == LimitPause(None)
 
     query = SequenceQuery([result("Zrobione.")])
     outcome = run(make_runner(store, usage, tmp_path, query), task_id)
@@ -174,13 +174,13 @@ def test_limit_again_after_resume_blocks_again(store, usage, tmp_path, task_id) 
     outcome = run(make_runner(store, usage, tmp_path, SequenceQuery([limited()])), task_id)
 
     assert (outcome.status, outcome.outcome) == ("blocked", "rate_limit")
-    assert limit_pause(store.get(task_id)) == (True, "friday-1")
+    assert limit_pause(store.get(task_id)) == LimitPause("friday-1")
 
 
 def test_other_error_block_is_not_resumed(store, usage, tmp_path, task_id) -> None:
     error = SequenceQuery(CLIConnectionError("brak sieci"))
     assert run(make_runner(store, usage, tmp_path, error), task_id).outcome == "model_error"
-    assert limit_pause(store.get(task_id)) == (False, None)
+    assert limit_pause(store.get(task_id)) is None
 
     query = SequenceQuery([result("Nie powinno się wykonać.")])
     with pytest.raises(TaskClaimError):
@@ -193,12 +193,12 @@ def test_later_log_entry_cancels_limit_pause(store, usage, tmp_path, task_id) ->
     run(make_runner(store, usage, tmp_path, SequenceQuery([limited()])), task_id)
     store.append_log(task_id, "Artur: wstrzymane do decyzji")
 
-    assert limit_pause(store.get(task_id)) == (False, None)
+    assert limit_pause(store.get(task_id)) is None
 
 
 def test_limit_pause_ignores_tasks_not_blocked(store, task_id) -> None:
     store.append_log(task_id, "Friday: wstrzymano, powód: limit; sesja: s-1; ponowne")
-    assert limit_pause(store.get(task_id)) == (False, None)
+    assert limit_pause(store.get(task_id)) is None
 
 
 def test_claim_resume_blocked_flag(store, task_id) -> None:

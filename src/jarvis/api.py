@@ -38,6 +38,7 @@ from jarvis.inbox import (
     parse_run_target,
     parse_task_draft,
 )
+from jarvis.limit_resume import LimitResumer
 from jarvis.log import setup_logging
 from jarvis.memory import Memory
 from jarvis.preferences import JarvisPreferences
@@ -47,7 +48,7 @@ from jarvis.report_base import ReportError, ReportRefusedError
 from jarvis.report_schedule import ReportScheduler
 from jarvis.reports import DailyReporter
 from jarvis.review import Reviewer
-from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
+from jarvis.runqueue import OUTCOME_INTERRUPTED, FinishedRun, RunQueue, TaskRunner
 from jarvis.secret_filter import SecretFilter
 from jarvis.tasks import (
     DEFAULT_AGENT,
@@ -138,21 +139,27 @@ def create_app(
     Bez tokenu są też pliki `/app` i opis API z FastAPI (`/docs`, `/redoc`, `/openapi.json`).
 
     `scheduler` działa w tle od startu do zatrzymania usługi; `None` wyłącza raporty automatyczne.
+    W tle działa też wznawianie zadań wstrzymanych przez limit (`LimitResumer`).
     """
     if not token:
         raise ValueError("Token usługi nie może być pusty.")
-    queue = RunQueue(
-        runner,
-        on_finish=lambda run: events.record_run(store, run.task_id, run.outcome, run.text),
-    )
+
+    def finished(run: FinishedRun) -> None:
+        events.record_run(store, run.task_id, run.outcome, run.text)
+        resumer.observe(run)
+
+    queue = RunQueue(runner, on_finish=finished)
+    resumer = LimitResumer(store, queue, events)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        watcher = asyncio.create_task(scheduler.watch()) if scheduler else None
+        watchers = [asyncio.create_task(resumer.watch())]
+        if scheduler:
+            watchers.append(asyncio.create_task(scheduler.watch()))
         yield
-        if watcher is not None:
+        for watcher in watchers:
             watcher.cancel()
-            await asyncio.wait([watcher])
+        await asyncio.wait(watchers)
         await queue.close()
 
     app = FastAPI(title="Jarvis", lifespan=lifespan)

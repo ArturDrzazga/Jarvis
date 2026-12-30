@@ -31,6 +31,7 @@ UNFINISHED_STATUSES = frozenset({"in_progress", "review"})
 STALE_LOCK_AGE = timedelta(hours=1)
 SECTION_PREFIX = "## "
 NOT_TODO_TEXT = "Zadania {task_id} nie można zająć: status '{status}', wymagany 'todo'."
+CHANGED_TEXT = "Zadanie {task_id} zmieniono tuż przed startem, więc praca się nie zaczęła."
 
 logger = logging.getLogger(__name__)
 
@@ -137,16 +138,24 @@ class TaskStore:
             _write(path, changed)
         return changed
 
-    def claim(self, task_id: str, resume_blocked: bool = False) -> Task:
+    def claim(
+        self,
+        task_id: str,
+        resume_blocked: bool = False,
+        unchanged: Callable[[Task], bool] | None = None,
+    ) -> Task:
         """Zajmij zadanie: `todo → in_progress` pod plikiem blokady `.<id>.lock`.
 
         Blokada obejmuje odczyt, sprawdzenie statusu i zapis, więc z kilku równoczesnych
         wywołań tylko jedno się powiedzie. Pozostałe (i każde późniejsze, bo status nie jest
         już `todo`) kończą się `TaskClaimError`. Z `resume_blocked` zadanie `blocked` też
-        można zająć (`blocked → todo → in_progress`), np. po wyczerpaniu limitu.
+        można zająć (`blocked → todo → in_progress`), np. po wyczerpaniu limitu. `unchanged`
+        sprawdza zadanie pod blokadą; `False` → `TaskClaimError`, a zadanie zostaje bez zmian.
         """
         with self._locked(task_id):
             task = self.get(task_id)
+            if unchanged is not None and not unchanged(task):
+                raise TaskClaimError(CHANGED_TEXT.format(task_id=task_id))
             if task.status == "blocked" and resume_blocked:
                 task = self.update_status(task_id, "todo")
             if task.status != "todo":

@@ -21,8 +21,8 @@ zadaniu:
   użytkownika trafią do commita `[T-NNNN]`. Jeśli Friday zmieni `.gitignore`, pliki prywatne
   też mogą zostać zacommitowane lokalnie. Nie ma też sprawdzenia, czy bieżąca gałąź to `main`.
   Jeśli Friday sam zrobi commit, zadanie dostaje `done` z wpisem „brak zmian do commita”.
-  Zostało: ten ostatni przypadek, nowy `.gitignore` w podkatalogu, który ignoruje sam siebie,
-  oraz zmiany dodane ręcznie między limitem a wznowieniem (trafią do commita Fridaya).
+  Zostało: ten ostatni przypadek i nowy `.gitignore` w podkatalogu, który ignoruje sam siebie.
+  Zmiany dodane ręcznie między limitem a wznowieniem wstrzymują je od 29.3.
 - ✅ (14.2) **Przerwanie procesu zostawia zadanie w toku (`friday.py`).** `except Exception` nie łapie
   `CancelledError` ani `KeyboardInterrupt`. Zatrzymanie `jarvis serve` w trakcie pracy
   zostawia zadanie w `in_progress` albo `review`, a API i CLI nie pozwalają go odblokować.
@@ -134,7 +134,7 @@ kolejki.
 
 # Faza 3: Telegram i raporty
 
-- **Wznowienie po limicie z kolejki (`runqueue.py`, `friday.py`).** Wznowienie nie sprawdza
+- ✅ (29.3) **Wznowienie po limicie z kolejki (`runqueue.py`, `friday.py`).** Wznowienie nie sprawdza
   czystości drzewa. Jeśli takie zadanie czeka za innym, które skończy się `blocked` i zostawi
   zmiany, ruszy samo na cudzych zmianach i może je zacommitować jako swoje.
 - **Zdarzenia (`events.py`, `telegram_events.py`).** `events.jsonl` rośnie bez ograniczeń i jest w
@@ -156,9 +156,9 @@ SDK w raporcie miesięcznym nie psuje gotowego raportu dziennego.
 
 Do zrobienia:
 
-- **Wznowienie po limicie z kolejki** (pierwszy punkt tej sekcji) potwierdzono w próbie: commit
-  drugiego zadania zawierał zmiany odrzucone w pierwszym. Pomysł: zapamiętać przy limicie, czy drzewo
-  było czyste, i wtedy wymagać tego przy wznowieniu.
+- ✅ (29.3) **Wznowienie po limicie z kolejki** (pierwszy punkt tej sekcji) potwierdzono w próbie: commit
+  drugiego zadania zawierał zmiany odrzucone w pierwszym. Teraz przy limicie zapisywany jest skrót
+  zmian w drzewie, a wznowienie wymaga takiego samego albo czystego drzewa.
 - **Niepełna odpowiedź modelu (`monthly_report.py`).** Gdy model zwróci tylko część z czterech sekcji,
   pozostałe dostają „Brak.”, a dni liczą się jako ujęte i mogą zostać usunięte. Tak samo skrócona
   wersja z jedną sekcją zastąpi pełną.

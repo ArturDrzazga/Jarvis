@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
 
-from jarvis.friday import LIMIT_ENTRY, FridayRunner, limit_pause
+from jarvis.friday import LIMIT_ENTRY, UNKNOWN, FridayRunner, LimitPause, limit_pause
 from jarvis.review import Reviewer, Verdict
 from jarvis.tasks import InvalidTransitionError, Task, TaskClaimError, TaskStore
 from jarvis.usage import UsageLog
@@ -254,11 +254,12 @@ def test_unblock_respects_claim_lock(store, task_id) -> None:
 
 
 def test_unblock_cancels_limit_resume(store, task_id) -> None:
-    store.append_log(task_id, LIMIT_ENTRY.format(session="s-1"))
+    entry = LIMIT_ENTRY.format(session="s-1", resets=UNKNOWN, tree=UNKNOWN)
+    store.append_log(task_id, entry)
     store.update_status(task_id, "blocked")
-    assert limit_pause(store.get(task_id)) == (True, "s-1")
+    assert limit_pause(store.get(task_id)) == LimitPause("s-1")
 
     store.unblock(task_id)
     store.update_status(task_id, "blocked")
 
-    assert limit_pause(store.get(task_id)) == (False, None)
+    assert limit_pause(store.get(task_id)) is None

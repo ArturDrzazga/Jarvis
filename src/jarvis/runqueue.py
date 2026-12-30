@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
-from jarvis.friday import RunRefusedError, RunResult
+from jarvis.friday import LimitPause, RunRefusedError, RunResult
 from jarvis.tasks import TaskClaimError, TaskFormatError, TaskNotFoundError
 
 OUTCOME_REFUSED = "refused"
@@ -41,13 +41,25 @@ class TaskRunner(Protocol):
         """Wykonaj zadanie i zwróć wynik."""
         ...
 
+    async def resume(self, task_id: str, pause: LimitPause) -> RunResult:
+        """Wznów zadanie, o ile nadal wstrzymuje je limit `pause`."""
+        ...
+
 
 @dataclass(frozen=True)
 class QueuedRun:
-    """Przyjęte uruchomienie; `run_id` odróżnia kolejne uruchomienia tego samego zadania."""
+    """Przyjęte uruchomienie; `run_id` odróżnia kolejne uruchomienia tego samego zadania.
+
+    `pause` ma tylko automatyczne wznowienie po limicie.
+    """
 
     run_id: str
     task_id: str
+    pause: LimitPause | None = None
+
+    def public(self) -> dict[str, Any]:
+        """Pola dla API."""
+        return {"run_id": self.run_id, "task_id": self.task_id}
 
 
 @dataclass(frozen=True)
@@ -89,13 +101,19 @@ class RunQueue:
         self._started = 0.0
         self._worker: asyncio.Task[None] | None = None
 
-    def submit(self, task_id: str, on_accept: Callable[[], object] | None = None) -> dict[str, Any]:
+    def submit(
+        self,
+        task_id: str,
+        on_accept: Callable[[], object] | None = None,
+        pause: LimitPause | None = None,
+    ) -> dict[str, Any]:
         """Przyjmij zadanie: `{run_id, task_id, position}`; `position` to liczba zadań przed nim.
 
         Odmowa to wyjątek z `TaskRunner.check`. Repozytorium jest sprawdzane od razu tylko przy
         pustej kolejce, bo w trakcie pracy Fridaya ma niezacommitowane zmiany; przed startem
         i tak sprawdza je `run`. `on_accept` jest wołane przed dodaniem do kolejki, a jego
-        wyjątek je wstrzymuje. Metoda nie oddaje sterowania pętli zdarzeń.
+        wyjątek je wstrzymuje. `pause` oznacza automatyczne wznowienie: ruszy tylko, gdy zadanie
+        nadal wstrzymuje ten sam limit. Metoda nie oddaje sterowania pętli zdarzeń.
         """
         ahead = self._ahead()
         if any(item.task_id == task_id for item in ahead):
@@ -103,7 +121,7 @@ class RunQueue:
         self._runner.check(task_id, repo=not ahead)
         if on_accept is not None:
             on_accept()
-        return self._add(task_id)
+        return self._add(task_id, pause)
 
     def submit_new(self, create: Callable[[], str]) -> dict[str, Any]:
         """Utwórz zadanie przez `create` (zwraca jego ID) i dodaj je do kolejki; wynik jak `submit`.
@@ -115,28 +133,33 @@ class RunQueue:
             self._runner.check_repo()
         return self._add(create())
 
+    @property
+    def busy(self) -> bool:
+        """Czy jakieś zadanie trwa albo czeka."""
+        return bool(self._ahead())
+
     def _ahead(self) -> list[QueuedRun]:
         """Bieżące i czekające zadania."""
         return [*([self._current] if self._current else []), *self._waiting]
 
-    def _add(self, task_id: str) -> dict[str, Any]:
+    def _add(self, task_id: str, pause: LimitPause | None = None) -> dict[str, Any]:
         """Dopisz przyjęte zadanie na koniec kolejki i w razie potrzeby wznów jej pracę."""
         position = len(self._ahead())
-        item = QueuedRun(secrets.token_hex(4), task_id)
+        item = QueuedRun(secrets.token_hex(4), task_id, pause)
         self._waiting.append(item)
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._drain())
-        return {**asdict(item), "position": position}
+        return {**item.public(), "position": position}
 
     def state(self) -> dict[str, Any]:
         """Bieżące zadanie z czasem trwania w sekundach, kolejka i ostatnie wyniki."""
         current = None
         if self._current is not None:
             duration = round(self._clock() - self._started)
-            current = {**asdict(self._current), "duration_s": duration}
+            current = {**self._current.public(), "duration_s": duration}
         return {
             "current": current,
-            "queue": [asdict(item) for item in self._waiting],
+            "queue": [item.public() for item in self._waiting],
             "finished": [asdict(item) for item in self._finished],
         }
 
@@ -178,7 +201,10 @@ class RunQueue:
     async def _execute(self, item: QueuedRun) -> FinishedRun:
         """Jedno uruchomienie; żaden błąd nie zatrzymuje kolejki."""
         try:
-            result = await self._runner.run(item.task_id)
+            if item.pause is None:
+                result = await self._runner.run(item.task_id)
+            else:
+                result = await self._runner.resume(item.task_id, item.pause)
         except (RunRefusedError, TaskClaimError, TaskFormatError, TaskNotFoundError) as error:
             logger.warning("Friday nie zaczął %s: %s", item.task_id, error)
             return _without_status(item, OUTCOME_REFUSED, str(error))
