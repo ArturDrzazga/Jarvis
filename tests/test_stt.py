@@ -43,7 +43,7 @@ class FakeModel:
 
 
 def make_stt(model: FakeModel, loads: list[tuple[str, str]] | None = None) -> Stt:
-    def loader(name: str, device: str) -> FakeModel:
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
         if loads is not None:
             loads.append((name, device))
         return model
@@ -128,7 +128,7 @@ def test_model_loaded_once_with_name_and_device() -> None:
 
 
 def test_load_error_has_polish_message() -> None:
-    def loader(name: str, device: str) -> FakeModel:
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
         raise RuntimeError("CUDA niedostępna")
 
     with pytest.raises(SttError, match="Nie można wczytać modelu .*'cuda'.*CUDA niedostępna"):
@@ -139,7 +139,7 @@ def test_any_load_error_has_polish_message() -> None:
     class OfflineError(Exception):  # np. błąd huggingface_hub bez sieci, spoza OSError
         pass
 
-    def loader(name: str, device: str) -> FakeModel:
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
         raise OfflineError("brak sieci")
 
     with pytest.raises(SttError, match="Nie można wczytać modelu .*'small'.*brak sieci"):
@@ -158,7 +158,7 @@ def test_transcription_error_has_polish_message() -> None:
             return segments(), None
 
     with pytest.raises(SttError, match="Nie udało się rozpoznać mowy: zepsuty dekoder"):
-        Stt(loader=lambda name, device: BrokenModel()).transcribe(AUDIO)
+        Stt(loader=lambda name, device, compute_type: BrokenModel()).transcribe(AUDIO)
 
 
 # --- wybór urządzenia ---
@@ -176,7 +176,7 @@ class FailingModel:
 def make_device_stt(device: str, models: dict[str, object], loads: list[str]) -> Stt:
     """STT, którego loader oddaje model dla urządzenia albo rzuca podany wyjątek."""
 
-    def loader(name: str, device: str) -> FakeModel:
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
         loads.append(device)
         model = models[device]
         if isinstance(model, Exception):
@@ -236,6 +236,53 @@ def test_explicit_device_has_no_fallback(device: str) -> None:
     with pytest.raises(SttError, match="Nie udało się rozpoznać mowy"):
         make_device_stt(device, models, loads).transcribe(AUDIO)
     assert loads == [device]
+
+
+# --- typ obliczeń ---
+
+
+@pytest.mark.parametrize(
+    ("device", "compute_type", "expected"),
+    [
+        ("cuda", None, "float16"),
+        ("auto", None, "float16"),
+        ("cpu", None, "int8"),
+        ("cuda", "int8_float16", "int8_float16"),
+        ("cpu", "float32", "float32"),
+    ],
+)
+def test_compute_type_matches_device(device: str, compute_type: str | None, expected: str) -> None:
+    used: list[str] = []
+
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
+        used.append(compute_type)
+        return FakeModel(["ok"])
+
+    Stt("small", device, compute_type, loader).load()
+    assert used == [expected]
+
+
+@pytest.mark.parametrize(
+    ("compute_type", "expected"),
+    [
+        (None, [("cuda", "float16"), ("cpu", "int8")]),
+        ("int8_float16", [("cuda", "int8_float16"), ("cpu", "int8")]),  # CPU go nie obsługuje
+        ("float32", [("cuda", "float32"), ("cpu", "float32")]),
+    ],
+)
+def test_fallback_to_cpu_uses_type_supported_there(
+    compute_type: str | None, expected: list[tuple[str, str]]
+) -> None:
+    used: list[tuple[str, str]] = []
+
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
+        used.append((device, compute_type))
+        if device == "cuda":
+            raise RuntimeError("brak karty")
+        return FakeModel(["ok"])
+
+    Stt("small", "auto", compute_type, loader).load()
+    assert used == expected
 
 
 # --- biblioteki CUDA ---
@@ -303,7 +350,7 @@ def test_loader_prepares_and_checks_gpu(
 
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
     monkeypatch.setattr(stt, "add_cuda_libraries", lambda: steps.append("biblioteki"))
-    stt.load_whisper_model("small", device)
+    stt.load_whisper_model("small", device, "int8")
     assert steps == expected
 
 
@@ -316,17 +363,18 @@ def test_from_settings_uses_env(tmp_path: Path) -> None:
             "JARVIS_VAULT_DIR": str(tmp_path),
             "JARVIS_STT_MODEL": "medium",
             "JARVIS_STT_DEVICE": "cuda",
+            "JARVIS_STT_COMPUTE_TYPE": "int8_float16",
         },
         env_file=None,
     )
-    loads: list[tuple[str, str]] = []
+    loads: list[tuple[str, str, str]] = []
 
-    def loader(name: str, device: str) -> FakeModel:
-        loads.append((name, device))
+    def loader(name: str, device: str, compute_type: str) -> FakeModel:
+        loads.append((name, device, compute_type))
         return FakeModel(["ok"])
 
     assert Stt.from_settings(settings, loader).transcribe(AUDIO) == "ok"
-    assert loads == [("medium", "cuda")]
+    assert loads == [("medium", "cuda", "int8_float16")]
 
 
 def test_default_loader_uses_models_dir(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,8 +387,9 @@ def test_default_loader_uses_models_dir(monkeypatch: pytest.MonkeyPatch) -> None
     import faster_whisper
 
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
-    stt.load_whisper_model("small", "cpu")
-    assert created == [("small", {"device": "cpu", "download_root": str(stt.DOWNLOAD_DIR)})]
+    stt.load_whisper_model("small", "cpu", "int8")
+    expected = {"device": "cpu", "compute_type": "int8", "download_root": str(stt.DOWNLOAD_DIR)}
+    assert created == [("small", expected)]
     assert stt.DOWNLOAD_DIR.parent.name == "models"
 
 

@@ -356,7 +356,7 @@ def load_wake_stt(settings: Settings) -> Stt:
     """Lekki model STT szukający imienia, wczytany od razu (pierwsze wezwanie nie czeka)."""
     from jarvis.voice import stt
 
-    light = stt.Stt(settings.wake_stt_model, settings.stt_device)
+    light = stt.Stt(settings.wake_stt_model, settings.stt_device, settings.stt_compute_type)
     light.load()
     return light
 

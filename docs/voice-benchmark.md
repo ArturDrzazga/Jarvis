@@ -8,8 +8,8 @@ Wyniki służą do wyboru `JARVIS_STT_MODEL` i `JARVIS_STT_DEVICE`.
 - Skrypt: `uv run python scripts/voice_benchmark.py --repeats 3` (opcje: `--models`, `--device`).
   Mierzy prawdziwe moduły `jarvis.voice.tts.Tts` i `jarvis.voice.stt.Stt`.
 - Sprzęt: Intel Core i5-10400F (6 rdzeni, 12 wątków), 32 GB RAM, Windows 11, Python 3.13.
-- STT na `cpu`, `compute_type` domyślny, czyli float32 (modele float16 ctranslate2 konwertuje
-  przy wczytaniu). GPU (RTX 2060) jeszcze nie zmierzono: biblioteki CUDA doszły później,
+- STT na `cpu`, typ obliczeń float32. Pomiar powstał przed `JARVIS_STT_COMPUTE_TYPE`; teraz na
+  CPU domyślny jest `int8`, więc skrypt da inne czasy. GPU (RTX 2060) jeszcze nie zmierzono: biblioteki CUDA doszły później,
   razem z `JARVIS_STT_DEVICE=auto`.
 - „Pierwsze wywołanie” obejmuje wczytanie modelu z dysku (modele były już pobrane). Pozostałe czasy
   to mediana z 3 powtórzeń po rozgrzaniu.

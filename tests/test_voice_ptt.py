@@ -212,7 +212,7 @@ def test_recording_without_speech_skips_service() -> None:
         def transcribe(self, audio: Any, language: str, vad_filter: bool) -> tuple[list[Any], None]:
             return [], None
 
-    recognizer = Stt(loader=lambda name, device: NoSpeechModel())
+    recognizer = Stt(loader=lambda name, device, compute_type: NoSpeechModel())
     flow = Flow(["", ""], [SPEECH], [])
     flow.loop(transcribe=recognizer.transcribe).run()
     assert "chat" not in flow.kinds()

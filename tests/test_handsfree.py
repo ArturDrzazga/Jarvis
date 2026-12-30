@@ -654,19 +654,19 @@ def test_only_interrupter_listens_during_speech(monkeypatch: pytest.MonkeyPatch)
 
 def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.MonkeyPatch) -> None:
     """Składanie z `cli`: lekki model szuka imienia, główny rozpoznaje treść po nim."""
-    loaded: list[tuple[str, str]] = []
+    loaded: list[tuple[str, str, str | None]] = []
     heard: list[str] = []
 
     class FakeStt:
-        def __init__(self, model: str, device: str) -> None:
-            self.model, self.device = model, device
+        def __init__(self, model: str, device: str, compute_type: str | None) -> None:
+            self.model, self.device, self.compute_type = model, device, compute_type
 
         @classmethod
         def from_settings(cls, settings: Any) -> FakeStt:
-            return cls(settings.stt_model, settings.stt_device)
+            return cls(settings.stt_model, settings.stt_device, settings.stt_compute_type)
 
         def load(self) -> None:
-            loaded.append((self.model, self.device))
+            loaded.append((self.model, self.device, self.compute_type))
 
         def transcribe(self, audio: Audio) -> str:
             heard.append(self.model)
@@ -688,6 +688,7 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
         wake_words=("komputer",),
         stt_model="small",
         stt_device="cpu",
+        stt_compute_type="int16",
         awake_timeout_s=45,
         voice_max_sentences=2,
         expand_words=("tak",),
@@ -712,7 +713,7 @@ def test_whisper_engine_uses_light_model_then_main_one(monkeypatch: pytest.Monke
     monkeypatch.setattr(tts, "play_sounddevice", play_until_stopped)
 
     loop = cli.build_hands_free_loop(make_client())
-    assert loaded == [("base", "cpu")]  # przed pierwszym wezwaniem
+    assert loaded == [("base", "cpu", "int16")]  # przed pierwszym wezwaniem
     assert loop.wake_phrase == "Komputer"
     assert loop.wait_for_wake() == "która godzina?"
     assert heard == ["base", "small"]

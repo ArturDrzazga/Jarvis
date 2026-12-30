@@ -510,6 +510,7 @@ def _voice_settings(private_dir: Path, voice_reply: bool = True) -> Any:
         private_dir=private_dir,
         stt_model="small",
         stt_device="cpu",
+        stt_compute_type=None,
         telegram_voice_reply=voice_reply,
     )
 
@@ -784,6 +785,7 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., li
             private_dir=tmp_path,
             stt_model="small",
             stt_device="cpu",
+            stt_compute_type=None,
             telegram_voice_reply=False,
             secret_values=frozenset({TOKEN}),
         )

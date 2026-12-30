@@ -94,6 +94,7 @@ cp .env.example .env
 | `JARVIS_CHAT_MODEL` | model Claude do rozmowy i raportów (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
 | `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
 | `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `auto` (karta NVIDIA, a gdy nie działa — procesor, z wpisem w logu), `cuda`, `cpu` | `auto` |
+| `JARVIS_STT_COMPUTE_TYPE` | typ obliczeń rozpoznawania mowy: `float16`, `int8_float16`, `bfloat16`, `int8_bfloat16` (tylko GPU), `int8`, `int8_float32`, `int16`, `float32` | automatycznie: `float16` na GPU, `int8` na CPU |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_ENGINE` | budzenie w `voice --wake`: `whisper` (samo „Jarvis”) albo `openwakeword` („hey Jarvis”) | `whisper` |
 | `JARVIS_WAKE_STT_MODEL` | lekki model, który szuka imienia (silnik `whisper`) | `base` |

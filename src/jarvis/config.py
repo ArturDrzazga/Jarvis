@@ -37,6 +37,9 @@ DEFAULT_SLEEP_WORDS = ("kończymy",)
 DEFAULT_SESSION_IDLE_MIN = 30
 DEFAULT_DAILY_REPORT_TIME = "21:00"
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
+# Typy z CTranslate2, które obsługuje tylko GPU, i te, które działają także na CPU.
+STT_GPU_COMPUTE_TYPES = frozenset({"float16", "int8_float16", "bfloat16", "int8_bfloat16"})
+STT_COMPUTE_TYPES = STT_GPU_COMPUTE_TYPES | {"int8", "int8_float32", "int16", "float32"}
 WAKE_ENGINES = frozenset({"whisper", "openwakeword"})
 # Tylko aliasy objęte subskrypcją: `fable` i warianty `[1m]` mogą zużywać płatne kredyty.
 CHAT_MODELS = ("haiku", "sonnet", "opus")
@@ -65,6 +68,7 @@ class Settings:
     chat_model: str | None
     stt_model: str
     stt_device: str
+    stt_compute_type: str | None
     vad_silence_ms: int
     wake_engine: str
     wake_stt_model: str
@@ -111,6 +115,7 @@ def load_settings(
         chat_model=_chat_model(values.get("JARVIS_CHAT_MODEL")),
         stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
+        stt_compute_type=_stt_compute_type(values.get("JARVIS_STT_COMPUTE_TYPE")),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
         wake_engine=_wake_engine(values.get("JARVIS_WAKE_ENGINE") or DEFAULT_WAKE_ENGINE),
         wake_stt_model=values.get("JARVIS_WAKE_STT_MODEL") or DEFAULT_WAKE_STT_MODEL,
@@ -352,3 +357,17 @@ def _stt_device(raw: str) -> str:
         allowed = ", ".join(sorted(STT_DEVICES))
         raise ConfigError(f"JARVIS_STT_DEVICE={raw!r} jest nieznane. Dozwolone: {allowed}.")
     return device
+
+
+def _stt_compute_type(raw: str | None) -> str | None:
+    """Sprawdź typ obliczeń STT; pusty oznacza dobór do urządzenia (`None`)."""
+    if not raw:
+        return None
+    compute_type = raw.lower()
+    if compute_type not in STT_COMPUTE_TYPES:
+        allowed = ", ".join(sorted(STT_COMPUTE_TYPES))
+        raise ConfigError(
+            f"JARVIS_STT_COMPUTE_TYPE={raw!r} jest nieznany. Dozwolone: {allowed} "
+            "albo puste (dobór automatyczny)."
+        )
+    return compute_type

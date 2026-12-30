@@ -13,7 +13,13 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 import numpy.typing as npt
 
-from jarvis.config import DEFAULT_STT_DEVICE, DEFAULT_STT_MODEL, REPO_DIR, Settings
+from jarvis.config import (
+    DEFAULT_STT_DEVICE,
+    DEFAULT_STT_MODEL,
+    REPO_DIR,
+    STT_GPU_COMPUTE_TYPES,
+    Settings,
+)
 from jarvis.voice.tts import Audio
 
 if TYPE_CHECKING:
@@ -45,22 +51,29 @@ class WhisperLike(Protocol):
     ) -> tuple[Iterable[SegmentLike], object]: ...
 
 
-ModelLoader = Callable[[str, str], WhisperLike]
+ModelLoader = Callable[[str, str, str], WhisperLike]
 
 
-def load_whisper_model(model: str, device: str) -> WhisperLike:
+def load_whisper_model(model: str, device: str, compute_type: str) -> WhisperLike:
     """Wczytaj model faster-whisper; rozmiar modelu pobierany raz do `models/whisper/`.
 
     Na `cuda` od razu sprawdza, czy karta naprawdę liczy.
     """
     from faster_whisper import WhisperModel  # import tu: ciężka biblioteka
 
-    if device == "cpu":
-        return WhisperModel(model, device=device, download_root=str(DOWNLOAD_DIR))
-    add_cuda_libraries()
-    whisper = WhisperModel(model, device=device, download_root=str(DOWNLOAD_DIR))
-    _check_gpu(whisper)
+    if device != "cpu":
+        add_cuda_libraries()
+    whisper = WhisperModel(
+        model, device=device, compute_type=compute_type, download_root=str(DOWNLOAD_DIR)
+    )
+    if device != "cpu":
+        _check_gpu(whisper)
     return whisper
+
+
+def default_compute_type(device: str) -> str:
+    """Typ obliczeń dobrany do urządzenia: `float16` na GPU, `int8` na CPU."""
+    return "int8" if device == "cpu" else "float16"
 
 
 def cuda_library_dirs() -> list[Path]:
@@ -104,18 +117,20 @@ class Stt:
         self,
         model: str = DEFAULT_STT_MODEL,
         device: str = DEFAULT_STT_DEVICE,
+        compute_type: str | None = None,
         loader: ModelLoader = load_whisper_model,
     ) -> None:
         self._model_name = model
         self._auto = device == "auto"
         self._device = "cuda" if self._auto else device
+        self._compute_type = compute_type or default_compute_type(self._device)
         self._loader = loader
         self._model: WhisperLike | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings, loader: ModelLoader = load_whisper_model) -> Stt:
-        """STT z modelem i urządzeniem z konfiguracji (`.env`)."""
-        return cls(settings.stt_model, settings.stt_device, loader)
+        """STT z modelem, urządzeniem i typem obliczeń z konfiguracji (`.env`)."""
+        return cls(settings.stt_model, settings.stt_device, settings.stt_compute_type, loader)
 
     @property
     def device(self) -> str:
@@ -147,7 +162,7 @@ class Stt:
         """Wczytany model (raz na obiekt)."""
         if self._model is None:
             try:
-                self._model = self._loader(self._model_name, self._device)
+                self._model = self._loader(self._model_name, self._device, self._compute_type)
             except Exception as exc:  # np. brak sieci przy pierwszym pobraniu modelu
                 if not self._can_use_cpu():
                     raise SttError(
@@ -156,7 +171,12 @@ class Stt:
                     ) from None
                 self._switch_to_cpu(exc)
                 return self._get_model()
-            logger.info("Model mowy %s działa na %s.", self._model_name, self._device)
+            logger.info(
+                "Model mowy %s działa na %s (%s).",
+                self._model_name,
+                self._device,
+                self._compute_type,
+            )
         return self._model
 
     def _can_use_cpu(self) -> bool:
@@ -170,6 +190,8 @@ class Stt:
         )
         self._model = None
         self._device = "cpu"
+        if self._compute_type in STT_GPU_COMPUTE_TYPES:  # CPU ich nie obsługuje
+            self._compute_type = default_compute_type("cpu")
 
 
 def _recognize(model: WhisperLike, samples: npt.NDArray[np.float32]) -> str:
