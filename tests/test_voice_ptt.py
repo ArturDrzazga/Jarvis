@@ -131,6 +131,54 @@ def test_markdown_stays_on_screen_but_is_not_spoken() -> None:
     assert "Jarvis: To **ważne**: [[Plan]]" in flow.output
 
 
+LONG_REPLY = {"session_id": "s1", "text": "Raz. Dwa. Trzy. Cztery.", "outcome": "ok"}
+
+
+def long_reply_flow(second: str, **overrides: Any) -> Flow:
+    """Dwie tury: długa odpowiedź, potem wypowiedź `second`."""
+    flow = Flow([""] * 4, [SPEECH] * 2, ["opowiedz", second], [LONG_REPLY, LONG_REPLY])
+    assert flow.loop(**overrides).run() == "s1"
+    return flow
+
+
+def test_long_reply_is_cut_with_question_but_shown_in_full() -> None:
+    flow = long_reply_flow("")
+    assert [text for kind, text in flow.events if kind == "speak"] == ["Raz.\nDwa.\nRozwinąć?"]
+    assert "Jarvis: Raz. Dwa. Trzy. Cztery." in flow.output
+
+
+@pytest.mark.parametrize("word", ["tak", "Rozwiń!", "DALEJ.", "Tak, rozwiń."])
+def test_expand_word_reads_rest_without_service(word: str) -> None:
+    flow = long_reply_flow(word)
+    assert flow.kinds().count("chat") == 1
+    assert flow.events[-2] == ("speak", "Trzy.\nCztery.")
+
+
+@pytest.mark.parametrize("text", ["nie", "Tak, a jaka jutro pogoda?", "taktyka"])
+def test_other_text_is_normal_turn(text: str) -> None:
+    flow = long_reply_flow(text)
+    assert [payload for kind, payload in flow.events if kind == "chat"][1] == (text, "s1")
+
+
+def test_other_text_drops_rest() -> None:
+    flow = Flow(
+        [""] * 6,
+        [SPEECH] * 3,
+        ["opowiedz", "nie", "tak"],
+        [LONG_REPLY, *[{"session_id": "s1", "text": "Dobrze.", "outcome": "ok"}] * 2],
+    )
+    flow.loop().run()
+    assert flow.kinds().count("chat") == 3
+
+
+def test_limit_and_expand_words_are_configurable() -> None:
+    flow = long_reply_flow("Czytaj dalej!", max_sentences=3, expand_words=("czytaj dalej",))
+    assert [text for kind, text in flow.events if kind == "speak"] == [
+        "Raz.\nDwa.\nTrzy.\nRozwinąć?",
+        "Cztery.",
+    ]
+
+
 def test_session_carries_over_between_turns() -> None:
     flow = Flow(
         keys=["", "", "", "", "q"],
@@ -625,7 +673,8 @@ def test_build_voice_loop_vad_uses_configured_silence(monkeypatch: pytest.Monkey
     from jarvis.voice import stt, vad
 
     limits: list[int] = []
-    monkeypatch.setattr(cli, "load_settings", lambda: SimpleNamespace(vad_silence_ms=1234))
+    settings = SimpleNamespace(vad_silence_ms=1234, voice_max_sentences=2, expand_words=("tak",))
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: SimpleNamespace(transcribe=None))
     monkeypatch.setattr(vad, "SpeechEndDetector", limits.append)
     client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(service))
@@ -639,6 +688,8 @@ def test_build_voice_loop_vad_uses_configured_silence(monkeypatch: pytest.Monkey
 
 
 def test_build_voice_loop_wires_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
     from jarvis.config import Settings
     from jarvis.voice import stt
 
@@ -653,7 +704,7 @@ def test_build_voice_loop_wires_dependencies(monkeypatch: pytest.MonkeyPatch) ->
         def transcribe(self, audio: Audio) -> str:
             return "ok"
 
-    settings = object()
+    settings = SimpleNamespace(voice_max_sentences=3, expand_words=("jeszcze",))
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt, "Stt", FakeStt)
     client = JarvisClient(BASE_URL, TOKEN, httpx.MockTransport(service))
@@ -662,6 +713,7 @@ def test_build_voice_loop_wires_dependencies(monkeypatch: pytest.MonkeyPatch) ->
     assert loop.transcribe(SPEECH) == "ok"
     assert loop.chat("hej", None)["text"] == "Dzień dobry."
     assert isinstance(loop.recorder, ptt.SoundDeviceRecorder)
+    assert (loop.max_sentences, loop.expand_words) == (3, ("jeszcze",))
 
 
 def test_client_health() -> None:

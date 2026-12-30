@@ -28,6 +28,8 @@ DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_VAD_SILENCE_MS = 800
 DEFAULT_WAKE_THRESHOLD = 0.5
 DEFAULT_AWAKE_TIMEOUT_S = 60
+DEFAULT_VOICE_MAX_SENTENCES = 2
+DEFAULT_EXPAND_WORDS = ("tak", "rozwiń", "dalej")
 DEFAULT_SESSION_IDLE_MIN = 30
 DEFAULT_DAILY_REPORT_TIME = "21:00"
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
@@ -61,6 +63,8 @@ class Settings:
     vad_silence_ms: int
     wake_threshold: float
     awake_timeout_s: int
+    voice_max_sentences: int
+    expand_words: tuple[str, ...]
     session_idle_min: int
     daily_report_time: time
     telegram_bot_token: str | None = field(repr=False)
@@ -101,6 +105,8 @@ def load_settings(
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
         awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
+        voice_max_sentences=_voice_max_sentences(values.get("JARVIS_VOICE_MAX_SENTENCES")),
+        expand_words=_expand_words(values.get("JARVIS_EXPAND_WORDS")),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
         daily_report_time=_daily_report_time(values.get("JARVIS_DAILY_REPORT_TIME")),
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
@@ -227,6 +233,31 @@ def _awake_timeout_s(raw: str | None) -> int:
     if timeout_s <= 0:
         raise ConfigError(f"JARVIS_AWAKE_TIMEOUT_S={timeout_s} musi być większe od zera.")
     return timeout_s
+
+
+def _voice_max_sentences(raw: str | None) -> int:
+    """Sparsuj limit zdań mówionych bez pytania „Rozwinąć?” (dodatnia liczba całkowita)."""
+    if not raw:
+        return DEFAULT_VOICE_MAX_SENTENCES
+    try:
+        limit = int(raw)
+    except ValueError:
+        raise ConfigError(
+            f"JARVIS_VOICE_MAX_SENTENCES={raw!r} nie jest liczbą całkowitą."
+        ) from None
+    if limit <= 0:
+        raise ConfigError(f"JARVIS_VOICE_MAX_SENTENCES={limit} musi być większe od zera.")
+    return limit
+
+
+def _expand_words(raw: str | None) -> tuple[str, ...]:
+    """Sparsuj słowa po „Rozwinąć?” (rozdzielone przecinkami), które proszą o resztę odpowiedzi."""
+    if not raw:
+        return DEFAULT_EXPAND_WORDS
+    words = tuple(word.strip() for word in raw.split(",") if re.search(r"\w", word))
+    if not words:
+        raise ConfigError(f"JARVIS_EXPAND_WORDS={raw!r} nie zawiera żadnego słowa.")
+    return words
 
 
 def _session_idle_min(raw: str | None) -> int:

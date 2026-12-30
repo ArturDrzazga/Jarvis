@@ -289,6 +289,53 @@ def test_short_word_threshold_is_250_ms(ms: int, heard: bool) -> None:
     assert ("chat" in world.events) is heard
 
 
+LONG_REPLY = {"session_id": "s1", "text": "Raz. Dwa. Trzy. Cztery.", "outcome": "ok"}
+
+
+def long_chat(world: World) -> Any:
+    """Usługa z odpowiedzią dłuższą niż limit mówienia."""
+
+    def chat(message: str, session_id: str | None) -> dict[str, Any]:
+        world.chat(message, session_id)
+        return dict(LONG_REPLY)
+
+    return chat
+
+
+def test_rest_of_reply_is_read_without_service() -> None:
+    spoken: list[str] = []
+    world = World(["opowiedz", "Tak.", "tak"])
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(chat=long_chat(world), speak=spoken.append).run()
+    short = "Raz.\nDwa.\nRozwinąć?"
+    assert spoken == [short, "Trzy.\nCztery.", short]  # drugie „tak” to już zwykła tura
+    assert world.sessions == [None, "s1"]
+    assert f"Jarvis: {LONG_REPLY['text']}" in world.output
+
+
+def test_silence_keeps_rest_but_sleep_drops_it() -> None:
+    world = World(["opowiedz", "", "tak", "opowiedz", None, "tak"], wakes=2)
+    with pytest.raises(KeyboardInterrupt):
+        world.loop(chat=long_chat(world)).run()
+    assert world.events.count("chat") == 3  # oba „opowiedz” i „tak” po śnie
+
+
+@pytest.mark.parametrize(
+    ("rest", "text", "accepted"),
+    [("Trzy.", "Tak.", True), ("Trzy.", "Nie.", False), ("", "Tak.", False)],
+)
+def test_short_expand_word_is_heard_only_after_question(
+    rest: str, text: str, accepted: bool
+) -> None:
+    world, loop = spoken_word(FRAME_MS, text)
+    loop.voice.rest = rest
+    assert loop.step() is (S.THINKING if accepted else S.SLEEP)
+    if accepted:
+        assert loop.step() is S.SPEAKING
+        assert world.output.count("Ty: Tak.") == 1
+    assert "chat" not in world.events
+
+
 def test_sleep_signal_failure_still_sleeps() -> None:
     def broken() -> None:
         raise TtsError("brak wyjścia")
@@ -485,7 +532,13 @@ def test_microphones_never_overlap_with_speech(monkeypatch: pytest.MonkeyPatch) 
         thresholds.append(threshold)
         return SimpleNamespace(feed=lambda pcm: True)
 
-    settings = SimpleNamespace(vad_silence_ms=800, wake_threshold=0.7, awake_timeout_s=45)
+    settings = SimpleNamespace(
+        vad_silence_ms=800,
+        wake_threshold=0.7,
+        awake_timeout_s=45,
+        voice_max_sentences=2,
+        expand_words=("tak",),
+    )
     fake_stt = SimpleNamespace(transcribe=lambda audio: "cześć")
     fake_tts = SimpleNamespace(synthesize=lambda text: SPEECH)
     monkeypatch.setattr(cli, "load_settings", lambda: settings)

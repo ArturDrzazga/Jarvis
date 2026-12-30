@@ -95,6 +95,8 @@ cp .env.example .env
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
 | `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
 | `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
+| `JARVIS_VOICE_MAX_SENTENCES` | tyle zdań odpowiedzi najwyżej mówi `voice`; po dłuższej pyta „Rozwinąć?” | `2` |
+| `JARVIS_EXPAND_WORDS` | odpowiedzi na „Rozwinąć?”, po których `voice` czyta resztę (po przecinku) | `tak,rozwiń,dalej` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
 | `JARVIS_DAILY_REPORT_TIME` | godzina automatycznego raportu dziennego (`GG:MM`) | `21:00` |
 | `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
@@ -309,11 +311,15 @@ wyłączony, więc nie da się mu przerwać głosem.
 Jarvis zasypia (niższy sygnał) i znów czeka na „hey Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
 sekund nic nie powiesz albo gdy powiesz „śpij” lub „Jarvis, śpij”. Po ponownym wybudzeniu
 rozmowa trwa dalej, chyba że minęła przerwa z `JARVIS_SESSION_IDLE_MIN`. Dźwięki krótsze niż
-0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „tak”) może zostać zignorowane. Wyjątkiem
-jest „śpij”, które działa niezależnie od długości.
+0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „nie”) może zostać zignorowane. Niezależnie
+od długości działają „śpij” oraz „tak”, „rozwiń” i „dalej” zaraz po pytaniu „Rozwinąć?”.
 
 Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i słucha dalej;
 trzy takie błędy z rzędu kończą tryb.
+
+Z długiej odpowiedzi słychać tylko pierwsze zdania (`JARVIS_VOICE_MAX_SENTENCES`) i pytanie
+„Rozwinąć?”. Powiedz „tak”, „rozwiń” albo „dalej” (`JARVIS_EXPAND_WORDS`), a Jarvis przeczyta
+resztę bez wywołania modelu. Każda inna wypowiedź to zwykłe pytanie, a reszta przepada.
 
 Markdown z odpowiedzi (pogrubienia, listy, linki) nie jest czytany, a bloki kodu i tabele są
 pomijane. Pełny tekst widać na ekranie.

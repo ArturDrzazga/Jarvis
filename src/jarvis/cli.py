@@ -295,6 +295,8 @@ def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
         echo=typer.echo,
         new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
         idle=SessionIdle(load_session_idle_min()),
+        max_sentences=settings.voice_max_sentences,
+        expand_words=settings.expand_words,
     )
 
 

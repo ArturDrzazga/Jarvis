@@ -14,6 +14,7 @@ from jarvis.voice.tts import Audio, NoSpeechError
 
 # Granica zdania: znak końca zdania (opcjonalnie z cudzysłowem/nawiasem) i odstęp, albo nowa linia.
 _BOUNDARY = re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][\"'”»)\]]))\s+|\s*\n\s*")
+EXPAND_QUESTION = "Rozwinąć?"
 _LIST_NUMBER = re.compile(r"\d+\.")
 # Skróty, po których kropka zwykle nie kończy zdania.
 ABBREVIATIONS = frozenset(
@@ -137,6 +138,24 @@ def _continues(sentence: str) -> bool:
     """Czy po tym fragmencie zdanie trwa dalej (kończy się skrótem lub numerem listy)."""
     last_word = sentence.rsplit(maxsplit=1)[-1]
     return last_word.lower() in ABBREVIATIONS or _LIST_NUMBER.fullmatch(last_word) is not None
+
+
+def plain_words(text: str) -> str:
+    """Same słowa małymi literami, bez interpunkcji (do porównywania rozpoznanej mowy)."""
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
+def split_reply(text: str, max_sentences: int) -> tuple[str, str]:
+    """Podziel odpowiedź na część do wypowiedzenia i resztę (pustą, gdy mieści się w limicie).
+
+    Za długa część kończy się pytaniem „Rozwinąć?”, które nie wlicza się do limitu. Gdy ponad
+    limit wystaje tylko takie samo pytanie od modelu, nie ma czego rozwijać lokalnie.
+    """
+    sentences = [part for part in split_sentences(clean_for_speech(text)) if plain_words(part)]
+    rest = sentences[max_sentences:]
+    if not rest or [plain_words(part) for part in rest] == [plain_words(EXPAND_QUESTION)]:
+        return text, ""
+    return "\n".join([*sentences[:max_sentences], EXPAND_QUESTION]), "\n".join(rest)
 
 
 def speak_sentences(

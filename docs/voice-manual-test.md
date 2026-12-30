@@ -34,6 +34,8 @@ użyciu model rozpoznawania jest też pobierany).
 | 12 | „hey Jarvis”, a po sygnale samo „śpij” | To samo co w kroku 11 | |
 | 13 | Ctrl+C w trakcie nasłuchu | Program kończy się bez błędu | |
 | 14 | Zatrzymaj `jarvis serve`, uruchom `uv run jarvis voice --wake` | „Jarvis nie działa, uruchom `jarvis serve`.” | |
+| 15 | Poproś „Opowiedz dokładnie, w pięciu zdaniach, o Krakowie”, a po „Rozwinąć?” powiedz „tak” | Słychać 2 zdania i „Rozwinąć?”, na ekranie jest całość; po „tak” od razu reszta, bez nowego „Jarvis: …” | |
+| 16 | Powtórz krok 15, ale po „Rozwinąć?” zadaj inne pytanie | Zwykła odpowiedź na nowe pytanie | |
 
 ## Gdy coś nie działa
 
@@ -41,7 +43,7 @@ użyciu model rozpoznawania jest też pobierany).
 - Budzi się bez wezwania: podnieś próg (np. 0.7).
 - Zasypia za szybko albo za późno: zmień `JARVIS_AWAKE_TIMEOUT_S`.
 - Ignoruje samo „śpij”: słowo zostało źle rozpoznane, powiedz „Jarvis, śpij”.
-- Ignoruje krótkie „tak” lub „nie”: słowo trwało krócej niż 0,25 s, powiedz je wyraźniej.
+- Ignoruje krótkie „nie” (albo „tak”, gdy nie pytał „Rozwinąć?”): słowo trwało krócej niż 0,25 s, powiedz je wyraźniej.
 - Ucina wypowiedź w pauzie: zwiększ `JARVIS_VAD_SILENCE_MS` (np. 1200).
 - „Nie znaleziono mikrofonu”: sprawdź domyślne urządzenie i zgodę systemu na dostęp do mikrofonu.
 - W stałym hałasie nagranie kończy się najpóźniej po 2 minutach.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from jarvis import cli
 from jarvis.client import JarvisClient
 from jarvis.voice import tts
-from jarvis.voice.speech import clean_for_speech, speak_sentences, split_sentences
+from jarvis.voice.speech import clean_for_speech, speak_sentences, split_reply, split_sentences
 from jarvis.voice.tts import Audio, NoSpeechError, TtsError
 
 RATE = 22050
@@ -135,6 +136,29 @@ def test_markdown_does_not_reach_synthesis() -> None:
     synths = [text for kind, text in rec.events if kind == "synth"]
     assert synths[:3] == ["Plan", "Raz.", "Dwa x"]
     assert not any(mark in s for s in synths for mark in ("**", "---", "|", "[[", "#"))
+
+
+# --- limit zdań i „Rozwinąć?” ---
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "expected"),
+    [
+        ("Raz. Dwa. Trzy. Cztery.", 2, ("Raz.\nDwa.\nRozwinąć?", "Trzy.\nCztery.")),
+        ("Raz. Dwa. Trzy.", 1, ("Raz.\nRozwinąć?", "Dwa.\nTrzy.")),
+        ("## Plan\n- **raz**\n- dwa", 2, ("Plan\nraz\nRozwinąć?", "dwa")),
+        # mieści się w limicie: tekst bez zmian
+        ("Raz. **Dwa.**", 2, ("Raz. **Dwa.**", "")),
+        ("", 2, ("", "")),
+        # poza limitem nie ma nic do wypowiedzenia
+        ("Raz. Dwa. 🙂", 2, ("Raz. Dwa. 🙂", "")),
+        ("Raz. Dwa.\n```\nx = 1\n```", 2, ("Raz. Dwa.\n```\nx = 1\n```", "")),
+        # model sam zapytał: „tak” ma trafić do niego
+        ("Raz. Dwa. Rozwinąć?", 2, ("Raz. Dwa. Rozwinąć?", "")),
+    ],
+)
+def test_split_reply(text: str, limit: int, expected: tuple[str, str]) -> None:
+    assert split_reply(text, limit) == expected
 
 
 # --- kolejność mówienia ---
@@ -276,7 +300,8 @@ def test_voice_loop_speaks_sentence_by_sentence(
         def transcribe(self, audio: Audio) -> str:
             return "ok"
 
-    monkeypatch.setattr(cli, "load_settings", lambda: object())
+    settings = SimpleNamespace(voice_max_sentences=2, expand_words=("tak",))
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt, "Stt", FakeStt)
     monkeypatch.setattr(tts, "Tts", FakeTts)
     monkeypatch.setattr(tts, "play_sounddevice", rec.play)

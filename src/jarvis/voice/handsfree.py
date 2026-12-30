@@ -21,6 +21,7 @@ import numpy as np
 from jarvis.client import TransientError
 from jarvis.config import DEFAULT_AWAKE_TIMEOUT_S
 from jarvis.voice.ptt import VoiceLoop
+from jarvis.voice.speech import plain_words
 from jarvis.voice.tts import Audio, TtsError
 
 WAKE_INTRO_TEXT = "Tryb głosowy bez klawiatury. Ctrl+C kończy."
@@ -30,7 +31,7 @@ MAX_SERVICE_ERRORS = 3  # tyle chwilowych błędów usługi z rzędu kończy try
 # Także pisownie, które Whisper daje dla tych samych słów („Dżarwis”, „spij”).
 SLEEP_COMMAND = re.compile(r"(?:(?:j|dż)ar[vw]is )?[śs]pij")
 SLEEP_REPLY_TEXT = "Dobrze."
-MIN_SPEECH_MS = 250  # krótszy fragment to szum, chyba że to komenda „śpij”
+MIN_SPEECH_MS = 250  # krótszy fragment to szum, chyba że to „śpij” albo „tak” po „Rozwinąć?”
 SIGNAL_HZ = 880
 SLEEP_SIGNAL_HZ = 440  # niżej niż przy wybudzeniu
 SIGNAL_S = 0.15
@@ -52,8 +53,7 @@ class HandsFreeState(Enum):
 
 def is_sleep_command(text: str) -> bool:
     """Czy cała wypowiedź to „śpij” albo „Jarvis, śpij” (wielkość liter i interpunkcja dowolne)."""
-    words = " ".join(re.findall(r"\w+", text.lower()))
-    return SLEEP_COMMAND.fullmatch(words) is not None
+    return SLEEP_COMMAND.fullmatch(plain_words(text)) is not None
 
 
 def signal_tone(frequency: int = SIGNAL_HZ) -> Audio:
@@ -113,6 +113,7 @@ class HandsFreeLoop:
                 self._stay_awake()
                 self.state = self._after_reply
             case HandsFreeState.SLEEP:
+                self.voice.rest = ""  # po śnie „tak” nie dotyczy już dawnej odpowiedzi
                 self._play(self.sleep_signal)
                 self.state = HandsFreeState.LISTENING
         return self.state
@@ -141,7 +142,7 @@ class HandsFreeLoop:
         if remaining_s <= 0:
             return HandsFreeState.SLEEP
         self._sleep_heard = False
-        audio = self.voice.record(remaining_s, MIN_SPEECH_MS, self._is_short_sleep_command)
+        audio = self.voice.record(remaining_s, MIN_SPEECH_MS, self._accept_short)
         if self._sleep_heard:
             return self._say(SLEEP_REPLY_TEXT, then=HandsFreeState.SLEEP)
         if not audio.pcm:
@@ -149,13 +150,16 @@ class HandsFreeLoop:
         self._audio = audio
         return HandsFreeState.THINKING
 
-    def _is_short_sleep_command(self, audio: Audio) -> bool:
-        """Czy fragment krótszy niż `MIN_SPEECH_MS` to „śpij”; inny tekst to szum, więc przepada."""
+    def _accept_short(self, audio: Audio) -> bool:
+        """Czy fragment krótszy niż `MIN_SPEECH_MS` to „śpij” albo prośba o resztę odpowiedzi.
+
+        Inny tekst to szum, więc przepada.
+        """
         text = self.voice.transcribe(audio).strip()
         self._sleep_heard = is_sleep_command(text)
         if self._sleep_heard:
             self.voice.echo(f"Ty: {text}")
-        return self._sleep_heard
+        return self._sleep_heard or self.voice.wants_rest(text)
 
     def _think(self) -> HandsFreeState:
         """Zamień nagranie na odpowiedź; pusty tekst pomiń, bez przedłużania czuwania."""
@@ -166,6 +170,8 @@ class HandsFreeLoop:
             return HandsFreeState.RECORDING
         if is_sleep_command(text):
             return self._say(SLEEP_REPLY_TEXT, then=HandsFreeState.SLEEP)
+        if rest := self.voice.take_rest(text):
+            return self._say(rest)
         self.session_id = self.voice.idle.current(self.session_id)
         try:
             reply = self.voice.answer(text, self.session_id)
@@ -173,7 +179,7 @@ class HandsFreeLoop:
             return self._service_failed(exc)
         self._service_errors = 0
         self.session_id = reply.get("session_id") or self.session_id
-        return self._say(reply["text"])
+        return self._say(self.voice.shorten(reply["text"]))
 
     def _say(self, text: str, then: HandsFreeState = HandsFreeState.RECORDING) -> HandsFreeState:
         """Zaplanuj wypowiedź i stan po niej."""
