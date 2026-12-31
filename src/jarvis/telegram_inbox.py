@@ -19,7 +19,7 @@ NO_PROPOSALS_TEXT = "Żadna propozycja nie czeka na decyzję."
 IN_PROGRESS_TEXT = "Ta decyzja jest już w toku."
 WORKING_TEXTS = {"approve": "⏳ Zatwierdzam…", "reject": "⏳ Odrzucam…"}
 DECISION_TEXTS = {"approved": "✅ Zatwierdzona.", "rejected": "❌ Odrzucona."}
-TYPE_NAMES = {"task": "nowe zadanie", "run": "uruchomienie zadania"}
+TYPE_NAMES = {"task": "nowe zadanie", "run": "uruchomienie zadania", "delegate": "zlecenie"}
 
 WATCH_INTERVAL_S = 10.0
 RESULT_LIMIT = 500  # miejsce na wynik, dopisywany do wiadomości z propozycją
@@ -166,10 +166,10 @@ def _keyboard(proposal_id: str) -> InlineKeyboardMarkup:
 
 
 def _approval_text(reply: dict[str, Any]) -> str:
-    """Wynik zatwierdzenia: utworzone zadanie albo start pracy Fridaya."""
+    """Wynik zatwierdzenia: utworzone zadanie, start pracy Fridaya albo jedno i drugie."""
     text = DECISION_TEXTS["approved"]
     if task := reply["task"]:
-        return f"{text} Utworzono zadanie {task['id']}."
+        text = f"{text} Utworzono zadanie {task['id']}."
     if run := reply["run"]:
         if run["position"]:
             return f"{text} {run['task_id']} czeka w kolejce, zadań przed nim: {run['position']}."

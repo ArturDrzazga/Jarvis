@@ -124,7 +124,7 @@ def _run_bot(
         telegram.run_bot(
             TOKEN,
             OWNER,
-            lambda message, session_id: {"session_id": "s", "text": reply},
+            lambda message, session_id, mode="text": {"session_id": "s", "text": reply},
             SessionIdle(),
             voice or telegram.VoiceMessages(lambda data: "pytanie"),
             InboxPanel(client, SECRETS),  # type: ignore[arg-type]

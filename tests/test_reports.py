@@ -77,6 +77,15 @@ class Setup:
     def talk(self, question: str = "Co dalej?", outcome: str = "ok") -> None:
         self.conversations.record("telegram", question, "Raporty.", outcome, "s-1")
 
+    def talk_at(self, moment: str, question: str) -> None:
+        """Rozmowa o podanej godzinie; zegar na niej zostaje."""
+        self.now = datetime.fromisoformat(moment)
+        self.talk(question)
+
+    def prompt(self) -> str:
+        """Ostatnie pytanie do modelu."""
+        return self.model.calls[-1][0]
+
     def generate(self, day: date | None = None) -> str:
         return asyncio.run(self.reporter.generate(day)).read_text(encoding="utf-8")
 
@@ -94,6 +103,7 @@ def test_report_has_summary_and_numbers(setup: Setup) -> None:
     text = setup.generate()
     assert setup.path("2026-12-29").read_text(encoding="utf-8") == text
     assert text == (
+        "---\nod: 2026-12-29T00:00:00\ndo: 2026-12-29T21:00:00\n---\n\n"
         "# Raport dzienny 2026-12-29\n\n"
         f"## Rozmowy\n\n{SUMMARY}\n\n"
         "## Agenci\n\n"
@@ -218,6 +228,102 @@ def test_future_day_is_refused(setup: Setup) -> None:
     with pytest.raises(ReportRefusedError):
         setup.generate(NOW.date() + timedelta(days=1))
     assert not setup.path("2026-12-30").exists()
+
+
+# --- okres raportu ---
+
+
+def test_first_report_covers_only_its_day(setup: Setup) -> None:
+    setup.talk_at("2026-12-28T23:59:59", "wczorajsze")
+    setup.talk_at("2026-12-29T00:00:00", "dzisiejsze")
+    setup.now = NOW
+    setup.generate()
+    assert "dzisiejsze" in setup.prompt()
+    assert "wczorajsze" not in setup.prompt()
+
+
+def test_talks_after_report_time_go_to_next_report(setup: Setup) -> None:
+    setup.talk_at("2026-12-29T20:00:00", "przed raportem")
+    setup.now = NOW
+    setup.generate()
+    setup.talk_at("2026-12-29T22:30:00", "wieczorne")
+    setup.talk_at("2026-12-30T09:00:00", "poranne")
+    setup.now = NOW + timedelta(days=1)
+    text = setup.generate()
+    assert text.startswith("---\nod: 2026-12-29T21:00:00\ndo: 2026-12-30T21:00:00\n---\n")
+    assert "przed raportem" not in setup.prompt()
+    evening, morning = setup.prompt().split("Dzień 2026-12-30:")
+    assert "Dzień 2026-12-29:\n\n[22:30] Użytkownik: wieczorne" in evening
+    assert "[09:00] Użytkownik: poranne" in morning
+
+
+def test_talks_from_days_without_report_are_included(setup: Setup) -> None:
+    setup.generate()
+    setup.talk_at("2026-12-31T12:00:00", "z dnia bez raportu")
+    setup.now = datetime(2027, 1, 2, 21, 0)
+    setup.generate()
+    assert "z dnia bez raportu" in setup.prompt()
+
+
+def test_talk_in_the_second_of_report_is_not_lost(setup: Setup) -> None:
+    setup.now = NOW.replace(microsecond=100)
+    setup.generate()
+    setup.now = NOW.replace(microsecond=900)
+    setup.talk("w tej samej sekundzie")
+    setup.now = NOW + timedelta(days=1)
+    setup.generate()
+    assert "w tej samej sekundzie" in setup.prompt()
+
+
+def test_repeated_report_keeps_start_and_moves_end(setup: Setup) -> None:
+    setup.now = YESTERDAY
+    setup.generate()
+    setup.now = NOW
+    setup.generate()
+    setup.talk_at("2026-12-29T22:00:00", "późne")
+    text = setup.generate()
+    assert text.startswith("---\nod: 2026-12-28T21:00:00\ndo: 2026-12-29T22:00:00\n---\n")
+    assert "późne" in setup.prompt()
+
+
+def test_repeated_past_report_ends_where_next_one_starts(setup: Setup) -> None:
+    setup.talk_at("2026-12-28T20:00:00", "przed raportem")
+    setup.now = YESTERDAY
+    setup.generate()
+    setup.talk_at("2026-12-28T22:00:00", "wieczorne")
+    setup.now = NOW
+    setup.generate()
+    text = setup.generate(YESTERDAY.date())
+    assert "\ndo: 2026-12-28T21:00:00\n" in text
+    assert "wieczorne" not in setup.prompt()
+
+
+def test_past_report_without_next_one_covers_whole_day(setup: Setup) -> None:
+    setup.talk_at("2026-12-28T23:00:00", "wieczorne")
+    setup.now = NOW
+    text = setup.generate(YESTERDAY.date())
+    assert "\ndo: 2026-12-28T23:59:59\n" in text
+    assert "wieczorne" in setup.prompt()
+    setup.now = NOW
+    assert setup.generate().startswith("---\nod: 2026-12-28T23:59:59\n")
+
+
+@pytest.mark.parametrize(
+    ("header", "start"),
+    [
+        ("", "2026-12-28T00:00:00"),  # raport sprzed pól `od` i `do`
+        ("---\ndo: jutro\n---\n", "2026-12-28T00:00:00"),
+        ("---\ndo: 2027-05-01T10:00:00\n---\n", "2026-12-28T00:00:00"),
+        ("---\ndo: 2026-12-28\n---\n", "2026-12-28T00:00:00"),
+        ("---\ndo: 2026-12-28T21:00\n---\n", "2026-12-28T21:00:00"),  # zapis Obsidiana
+        ('---\ndo: "2026-12-28 21:00:00"\n---\n', "2026-12-28T21:00:00"),
+    ],
+)
+def test_start_from_previous_report_header(setup: Setup, header: str, start: str) -> None:
+    path = setup.path("2026-12-28")
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{header}# Raport dzienny 2026-12-28\n", encoding="utf-8")
+    assert setup.generate().startswith(f"---\nod: {start}\n")
 
 
 # --- API ---

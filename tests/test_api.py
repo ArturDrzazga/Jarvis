@@ -41,10 +41,12 @@ class FakeEngine:
 
     def __init__(self, reply: Reply | None = None) -> None:
         self.calls: list[tuple[str, str | None]] = []
+        self.modes: list[str] = []
         self.reply = reply or Reply(session_id="sesja-1", text="Dzień dobry.")
 
-    async def chat(self, message: str, session_id: str | None = None) -> Reply:
+    async def chat(self, message: str, session_id: str | None = None, mode: str = "text") -> Reply:
         self.calls.append((message, session_id))
+        self.modes.append(mode)
         return self.reply
 
 
@@ -271,6 +273,23 @@ def test_chat_unknown_source_is_422(client: TestClient, engine: FakeEngine) -> N
     assert engine.calls == []
 
 
+@pytest.mark.parametrize(
+    ("body", "mode"), [({}, "text"), ({"mode": "text"}, "text"), ({"mode": "voice"}, "voice")]
+)
+def test_chat_mode_goes_to_engine(
+    client: TestClient, engine: FakeEngine, body: dict[str, str], mode: str
+) -> None:
+    client.post("/chat", json={"message": "Cześć", **body}, headers=AUTH)
+    assert engine.calls == [("Cześć", None)]
+    assert engine.modes == [mode]
+
+
+def test_chat_unknown_mode_is_422(client: TestClient, engine: FakeEngine) -> None:
+    body = {"message": "Cześć", "mode": "inne"}
+    assert client.post("/chat", json=body, headers=AUTH).status_code == 422
+    assert engine.calls == []
+
+
 def test_chat_answers_when_turn_cannot_be_saved(client: TestClient, usage: UsageLog) -> None:
     usage.path.parent.mkdir()
     (usage.path.parent / "conversations").write_text("plik zamiast katalogu", encoding="utf-8")
@@ -402,6 +421,7 @@ Raport jako PDF.
 ## Notatki
 
 Bez nowych zależności."""
+DELEGATE_PROPOSAL = TASK_PROPOSAL.replace("\n\n", "\n\nAgent: friday\n\n", 1)
 
 
 def test_inbox_list_and_filter(client: TestClient, inbox: InboxStore) -> None:
@@ -517,6 +537,9 @@ def test_second_decision_is_409_without_effect(
         ("task", "Bez nagłówka", "# Tytuł"),
         ("task", "# Tytuł\n\n## Cel\n\nCoś", "Kryteria ukończenia"),
         ("run", "Uruchom coś", "T-0001"),
+        ("delegate", TASK_PROPOSAL, "Agent: nazwa"),
+        ("delegate", DELEGATE_PROPOSAL.replace("friday", "zenon"), "Nieznany agent 'zenon'"),
+        ("delegate", "# Tytuł\n\nAgent: friday\n\n## Cel\n\nCoś", "Kryteria ukończenia"),
     ],
 )
 def test_approve_unusable_content_stays_pending(
@@ -547,6 +570,34 @@ def test_approve_run_starts_task(client: TestClient, inbox: InboxStore, store: T
     [finished] = _wait_until_idle(client)["finished"]
     assert (finished["run_id"], finished["status"]) == (body["run"]["run_id"], "review")
     assert store.get(task_id).status == "review"
+
+
+def test_approve_delegate_creates_and_starts_task(
+    client: TestClient, inbox: InboxStore, store: TaskStore
+) -> None:
+    inbox.create("delegate", DELEGATE_PROPOSAL)
+    response = client.post("/inbox/P-0001/approve", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["proposal"]["status"] == "approved"
+    assert (body["task"]["id"], body["task"]["agent"]) == ("T-0001", "friday")
+    assert (body["run"]["task_id"], body["run"]["position"]) == ("T-0001", 0)
+    [finished] = _wait_until_idle(client)["finished"]
+    assert (finished["run_id"], finished["status"]) == (body["run"]["run_id"], "review")
+    task = store.get("T-0001")
+    assert (task.title, task.goal) == ("Eksport do PDF", "Raport jako PDF.")
+    assert (task.criteria, task.notes) == ("- testy przechodzą", "Bez nowych zależności.")
+
+
+def test_reject_delegate_has_no_side_effects(
+    client: TestClient, inbox: InboxStore, store: TaskStore
+) -> None:
+    inbox.create("delegate", DELEGATE_PROPOSAL)
+    response = client.post("/inbox/P-0001/reject", headers=AUTH)
+    assert (response.status_code, response.json()["status"]) == (200, "rejected")
+    assert store.list() == []
+    state = client.get("/runner", headers=AUTH).json()
+    assert (state["current"], state["queue"], state["finished"]) == (None, [], [])
 
 
 def test_approve_run_of_missing_task_stays_pending(client: TestClient, inbox: InboxStore) -> None:
@@ -769,6 +820,9 @@ def test_shutdown_cancels_running_task(tmp_path: Path) -> None:
 
     class EndlessRunner:
         def check(self, task_id: str, repo: bool = True) -> None:
+            pass
+
+        def check_repo(self) -> None:
             pass
 
         async def run(self, task_id: str) -> RunResult:

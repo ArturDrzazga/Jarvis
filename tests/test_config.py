@@ -12,6 +12,7 @@ from jarvis.config import (
     load_private_dir,
     load_session_idle_min,
     load_settings,
+    load_tts_voice,
 )
 
 
@@ -33,12 +34,20 @@ def test_defaults(tmp_path: Path) -> None:
     assert settings.friday_branch == "main"
     assert settings.log_level == "INFO"
     assert settings.chat_model is None
-    assert settings.stt_model == "small"
-    assert settings.stt_device == "cpu"
+    assert settings.stt_model is None
+    assert settings.stt_device == "auto"
+    assert settings.stt_compute_type is None
+    assert settings.tts_voice == "pl_PL-mc_speech-medium"
     assert settings.vad_silence_ms == 800
+    assert settings.wake_engine == "whisper"
+    assert settings.wake_stt_model == "base"
+    assert settings.wake_words == ("jarvis", "dżarwis", "dżarvis", "jarwis")
     assert settings.wake_threshold == 0.5
     assert settings.session_idle_min == 30
     assert settings.awake_timeout_s == 60
+    assert settings.voice_max_sentences == 2
+    assert settings.expand_words == ("tak", "rozwiń", "dalej")
+    assert settings.sleep_words == ("kończymy",)
     assert settings.telegram_bot_token is None
     assert settings.telegram_allowed_user_id is None
     assert settings.telegram_voice_reply is False
@@ -58,10 +67,18 @@ def test_overrides(tmp_path: Path) -> None:
         JARVIS_CHAT_MODEL="haiku",
         JARVIS_STT_MODEL="medium",
         JARVIS_STT_DEVICE="CUDA",
+        JARVIS_STT_COMPUTE_TYPE="INT8_float16",
+        JARVIS_TTS_VOICE="pl_PL-gosia-medium",
         JARVIS_VAD_SILENCE_MS="1200",
+        JARVIS_WAKE_ENGINE="OpenWakeWord",
+        JARVIS_WAKE_STT_MODEL="tiny",
+        JARVIS_WAKE_WORDS="komputer, hej jarvis,",
         JARVIS_WAKE_THRESHOLD="0.7",
         JARVIS_SESSION_IDLE_MIN="45",
         JARVIS_AWAKE_TIMEOUT_S="90",
+        JARVIS_VOICE_MAX_SENTENCES="3",
+        JARVIS_EXPAND_WORDS="tak, czytaj dalej,",
+        JARVIS_SLEEP_WORDS="śpij, do widzenia,",
         JARVIS_DAILY_REPORT_TIME="7:45",
         TELEGRAM_BOT_TOKEN="123456:tajny",
         TELEGRAM_ALLOWED_USER_ID="42",
@@ -78,10 +95,18 @@ def test_overrides(tmp_path: Path) -> None:
     assert settings.chat_model == "haiku"
     assert settings.stt_model == "medium"
     assert settings.stt_device == "cuda"
+    assert settings.stt_compute_type == "int8_float16"
+    assert settings.tts_voice == "pl_PL-gosia-medium"
     assert settings.vad_silence_ms == 1200
+    assert settings.wake_engine == "openwakeword"
+    assert settings.wake_stt_model == "tiny"
+    assert settings.wake_words == ("komputer", "hej jarvis")
     assert settings.wake_threshold == 0.7
     assert settings.session_idle_min == 45
     assert settings.awake_timeout_s == 90
+    assert settings.voice_max_sentences == 3
+    assert settings.expand_words == ("tak", "czytaj dalej")
+    assert settings.sleep_words == ("śpij", "do widzenia")
     assert settings.daily_report_time == time(7, 45)
     assert settings.telegram_bot_token == "123456:tajny"
     assert settings.telegram_allowed_user_id == 42
@@ -103,6 +128,8 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
         JARVIS_CHAT_MODEL="",
         JARVIS_STT_MODEL="",
         JARVIS_STT_DEVICE="",
+        JARVIS_STT_COMPUTE_TYPE="",
+        JARVIS_TTS_VOICE="",
         JARVIS_VAD_SILENCE_MS="",
         JARVIS_WAKE_THRESHOLD="",
         JARVIS_SESSION_IDLE_MIN="",
@@ -113,8 +140,10 @@ def test_empty_values_use_defaults(tmp_path: Path) -> None:
     assert settings.vad_silence_ms == 800
     assert settings.wake_threshold == 0.5
     assert settings.session_idle_min == 30
-    assert settings.stt_model == "small"
-    assert settings.stt_device == "cpu"
+    assert settings.stt_model is None
+    assert settings.stt_device == "auto"
+    assert settings.stt_compute_type is None
+    assert settings.tts_voice == "pl_PL-mc_speech-medium"
     assert settings.chat_model is None
     assert settings.local_token is None
     assert settings.friday_workdir == REPO_DIR
@@ -190,10 +219,18 @@ def test_env_example_lists_every_variable() -> None:
         "JARVIS_CHAT_MODEL",
         "JARVIS_STT_MODEL",
         "JARVIS_STT_DEVICE",
+        "JARVIS_STT_COMPUTE_TYPE",
+        "JARVIS_TTS_VOICE",
         "JARVIS_VAD_SILENCE_MS",
+        "JARVIS_WAKE_ENGINE",
+        "JARVIS_WAKE_STT_MODEL",
+        "JARVIS_WAKE_WORDS",
         "JARVIS_WAKE_THRESHOLD",
         "JARVIS_SESSION_IDLE_MIN",
         "JARVIS_AWAKE_TIMEOUT_S",
+        "JARVIS_VOICE_MAX_SENTENCES",
+        "JARVIS_EXPAND_WORDS",
+        "JARVIS_SLEEP_WORDS",
     ):
         assert f"\n{name}=" in text
 
@@ -227,6 +264,32 @@ def test_invalid_awake_timeout_rejected(tmp_path: Path, timeout: str) -> None:
         _load(tmp_path, JARVIS_AWAKE_TIMEOUT_S=timeout)
 
 
+@pytest.mark.parametrize("limit", ["abc", "0", "-5", "1.5"])
+def test_invalid_voice_max_sentences_rejected(tmp_path: Path, limit: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_VOICE_MAX_SENTENCES"):
+        _load(tmp_path, JARVIS_VOICE_MAX_SENTENCES=limit)
+
+
+def test_unknown_wake_engine_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_WAKE_ENGINE.*openwakeword, whisper"):
+        _load(tmp_path, JARVIS_WAKE_ENGINE="siri")
+
+
+def test_wake_words_without_any_word_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_WAKE_WORDS"):
+        _load(tmp_path, JARVIS_WAKE_WORDS=" , ?")
+
+
+def test_expand_words_without_any_word_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_EXPAND_WORDS"):
+        _load(tmp_path, JARVIS_EXPAND_WORDS=" , ?")
+
+
+def test_sleep_words_without_any_word_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_SLEEP_WORDS"):
+        _load(tmp_path, JARVIS_SLEEP_WORDS=" , ?")
+
+
 @pytest.mark.parametrize("threshold", ["abc", "0", "1", "-0.5", "1.5", "nan"])
 def test_invalid_wake_threshold_rejected(tmp_path: Path, threshold: str) -> None:
     with pytest.raises(ConfigError, match="JARVIS_WAKE_THRESHOLD"):
@@ -244,9 +307,19 @@ def test_load_session_idle_min_does_not_need_vault() -> None:
     assert load_session_idle_min({"JARVIS_SESSION_IDLE_MIN": "5"}, None) == 5
 
 
+def test_load_tts_voice_does_not_need_vault() -> None:
+    assert load_tts_voice({}, None) == "pl_PL-mc_speech-medium"
+    assert load_tts_voice({"JARVIS_TTS_VOICE": "pl_PL-gosia-medium"}, None) == "pl_PL-gosia-medium"
+
+
 def test_rejects_unknown_stt_device(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="JARVIS_STT_DEVICE"):
         _load(tmp_path, JARVIS_STT_DEVICE="gpu")
+
+
+def test_rejects_unknown_stt_compute_type(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_STT_COMPUTE_TYPE"):
+        _load(tmp_path, JARVIS_STT_COMPUTE_TYPE="float8")
 
 
 @pytest.mark.parametrize("raw", ["ktos", "-7123", "0", "71.5", "7_123"])

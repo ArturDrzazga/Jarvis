@@ -20,7 +20,7 @@ usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvi
 - **Jarvis** rozmawia po polsku, może szukać w internecie (narzędzia wbudowane w Agent SDK)
   i prowadzi zadania jako notatki Markdown w vaulcie Obsidiana
   (`<vault>/20 Zadania/Aktywne/`, format w [`docs/task-format.md`](docs/task-format.md)).
-  Zadania i ich uruchomienie proponuje w `<vault>/00 Inbox/`
+  Rozpoznaje prośby o pracę i zleca ją agentom (dziś tylko Friday) propozycją w `<vault>/00 Inbox/`
   ([`docs/inbox-format.md`](docs/inbox-format.md)), a decyzję podejmuje użytkownik. Od razu
   tworzy zadanie tylko na wyraźne polecenie „utwórz zadanie”; sam nigdy żadnego nie uruchamia.
 - **Friday** to agent programistyczny. Na komendę bierze zadanie `todo`, pracuje w swoim
@@ -29,7 +29,7 @@ usługa Jarvisa (FastAPI) ──► silnik rozmowy (Agent SDK + narzędzia Jarvi
 - Klienci nie mają własnej logiki: wysyłają tekst do usługi i wyświetlają odpowiedź.
 
 Głos działa w całości lokalnie: Piper (synteza), faster-whisper (rozpoznawanie mowy),
-Silero VAD (koniec wypowiedzi) i openWakeWord („hey Jarvis”). Nagranie nie opuszcza komputera.
+Silero VAD (koniec wypowiedzi) i budzenie na „Jarvis” (faster-whisper albo openWakeWord). Nagranie nie opuszcza komputera.
 Do usługi, a z niej do modelu, trafia tylko rozpoznany tekst.
 
 ## Wymagania
@@ -40,6 +40,8 @@ Do usługi, a z niej do modelu, trafia tylko rozpoznany tekst.
 - [Claude Code](https://code.claude.com/docs) i konto z subskrypcją Claude (Pro lub wyższą)
 - vault Obsidiana (zwykły folder poza repo)
 - do trybu głosowego: mikrofon i głośnik
+- opcjonalnie karta NVIDIA: przyspiesza rozpoznawanie mowy. Na Windows `uv sync` sam pobiera
+  darmowe biblioteki CUDA 12 (cuBLAS i cuDNN, ok. 1,3 GB); wystarczy sterownik karty
 
 ## Instalacja
 
@@ -67,8 +69,11 @@ korzysta z Twojego logowania claude.ai.
    ostrzega.
 
 Gdy skończy się limit subskrypcji, Jarvis odpowiada komunikatem (z godziną odnowienia, gdy jest znana), a
-zadanie Fridaya dostaje status `blocked` z powodem `limit`. Ponowne `jarvis run` wznawia tę
-samą sesję.
+zadanie Fridaya dostaje status `blocked` z powodem `limit`. Usługa sama wznawia tę samą sesję po
+odnowieniu limitu, a gdy jego czas nie jest znany, przy następnym starcie. Zadania ruszają po jednym,
+przez kolejkę. Można też nie czekać i użyć `jarvis run`. Wznowienie wymaga repozytorium bez zmian
+innych niż te, które zostawił Friday; `jarvis task unblock` je odwołuje. Nie odkładaj wtedy jego zmian
+przez `git stash`: praca ruszyłaby dalej bez nich. Nowe zlecenia zatwierdzaj dopiero po wznowieniu.
 
 ## Konfiguracja (`.env`)
 
@@ -81,7 +86,7 @@ cp .env.example .env
 | Zmienna | Opis | Domyślnie |
 |---|---|---|
 | `JARVIS_VAULT_DIR` | ścieżka do vaulta Obsidiana (wymagana) | — |
-| `JARVIS_PRIVATE_DIR` | prywatne pliki, np. prompty i słownik wymowy | `./private` |
+| `JARVIS_PRIVATE_DIR` | prywatne pliki: prompty, słownik wymowy, podpowiedzi dla rozpoznawania mowy | `./private` |
 | `JARVIS_LOG_DIR` | logi: `jarvis.log`, `telegram.log`, `usage.jsonl`, `events.jsonl` (wyniki zadań i skróty raportów), `report_schedule.json` (ostatnie raporty automatyczne), `conversations/` (zapis rozmów z 35 dni) | `./logs` |
 | `JARVIS_HOST` | adres usługi, tylko `127.0.0.1` lub `localhost` | `127.0.0.1` |
 | `JARVIS_PORT` | port usługi | `8765` |
@@ -90,11 +95,19 @@ cp .env.example .env
 | `FRIDAY_BRANCH` | gałąź, na której pracuje Friday; na innej `run` odmawia startu | `main` |
 | `JARVIS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
 | `JARVIS_CHAT_MODEL` | model Claude do rozmowy i raportów (nie dla Fridaya): `haiku` (zalecany, szybki), `sonnet` albo `opus`; inna wartość to błąd konfiguracji | domyślny model SDK |
-| `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | `small` |
-| `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `cpu`, `cuda`, `auto` | `cpu` |
+| `JARVIS_STT_MODEL` | model rozpoznawania mowy: `tiny`, `base`, `small`, `medium`, `large-v3`, `turbo` albo ścieżka | automatycznie: `medium` na GPU, `small` na CPU |
+| `JARVIS_STT_DEVICE` | urządzenie dla rozpoznawania mowy: `auto` (karta NVIDIA, a gdy nie działa — procesor, z wpisem w logu), `cuda`, `cpu` | `auto` |
+| `JARVIS_STT_COMPUTE_TYPE` | typ obliczeń rozpoznawania mowy: `float16`, `int8_float16`, `bfloat16`, `int8_bfloat16` (tylko GPU), `int8`, `int8_float32`, `int16`, `float32` | automatycznie: `float16` na GPU, `int8` na CPU |
+| `JARVIS_TTS_VOICE` | głos Piper, którym mówi Jarvis; pobrane głosy pokazuje `jarvis voices` | `pl_PL-mc_speech-medium` |
 | `JARVIS_VAD_SILENCE_MS` | cisza w ms, po której kończy się nagranie (`--vad`, `--wake`) | `800` |
-| `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1); wyższy = mniej fałszywych pobudek | `0.5` |
-| `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „hey Jarvis” | `60` |
+| `JARVIS_WAKE_ENGINE` | budzenie w `voice --wake`: `whisper` (samo „Jarvis”) albo `openwakeword` („hey Jarvis”) | `whisper` |
+| `JARVIS_WAKE_STT_MODEL` | lekki model, który szuka imienia (silnik `whisper`) | `base` |
+| `JARVIS_WAKE_WORDS` | słowa budzące po przecinku (silnik `whisper`) | `jarvis,dżarwis,dżarvis,jarwis` |
+| `JARVIS_WAKE_THRESHOLD` | próg wykrycia „hey Jarvis” (0–1, silnik `openwakeword`); wyższy = mniej fałszywych pobudek | `0.5` |
+| `JARVIS_AWAKE_TIMEOUT_S` | cisza w sekundach, po której `voice --wake` zasypia i znów czeka na „Jarvis” | `60` |
+| `JARVIS_VOICE_MAX_SENTENCES` | tyle zdań odpowiedzi najwyżej mówi `voice`; po dłuższej pyta „Rozwinąć?” | `2` |
+| `JARVIS_EXPAND_WORDS` | odpowiedzi na „Rozwinąć?”, po których `voice` czyta resztę (po przecinku) | `tak,rozwiń,dalej` |
+| `JARVIS_SLEEP_WORDS` | słowa po przecinku, które kończą rozmowę i usypiają `voice --wake` | `kończymy` |
 | `JARVIS_SESSION_IDLE_MIN` | przerwa w minutach, po której `chat` (w pętli), `voice` i `telegram` zaczynają nową rozmowę | `30` |
 | `JARVIS_DAILY_REPORT_TIME` | godzina automatycznego raportu dziennego (`GG:MM`) | `21:00` |
 | `TELEGRAM_BOT_TOKEN` | token bota od @BotFather (dla `jarvis telegram`) | — |
@@ -192,6 +205,18 @@ działa `jarvis serve`. Token wpisujesz wtedy ręcznie po każdym odświeżeniu 
 Jak uruchamiać aplikację razem z Windows:
 [`docs/desktop-autostart.md`](docs/desktop-autostart.md).
 
+## Zlecanie pracy
+
+Powiedz lub napisz, co ma być zrobione, bez słów „zadanie” czy „zaproponuj”, np. „Przydałaby się w
+projekcie funkcja, która liczy słowa w tekście”. Jarvis wybiera agenta (dziś tylko `friday`), sam
+pisze tytuł, cel i kryteria i zapisuje jedno zlecenie w Inboxie. Jedno kliknięcie ✅ w aplikacji
+albo w Telegramie tworzy zadanie i od razu je uruchamia. Bez tego kliknięcia nic nie rusza, także
+gdy prosisz głosem.
+
+Gdy prośba jest niejasna, Jarvis może zadać jedno pytanie. Drobne rzeczy (wyszukiwanie, notatka do
+pamięci, zwykła odpowiedź) robi od razu. O tym, co jest zleceniem, decyduje model według promptu.
+Jeśli masz własny `private/prompts/jarvis.md`, dopisz w nim te zasady.
+
 ## Inbox
 
 Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje propozycję w
@@ -200,6 +225,7 @@ Jarvis nie tworzy ani nie uruchamia zadań z własnej inicjatywy, tylko zapisuje
 
 | Propozycja | Po zatwierdzeniu |
 |---|---|
+| zlecenie (`delegate`) | powstaje zadanie i od razu rusza albo czeka w kolejce, na tych samych warunkach co `jarvis run` |
 | nowe zadanie (`task`) | powstaje zadanie `todo` |
 | uruchomienie zadania (`run`) | Friday zaczyna pracę albo zadanie czeka w kolejce, na tych samych warunkach co `jarvis run` |
 | inna sprawa (`other`) | zapisywana jest tylko decyzja |
@@ -213,12 +239,16 @@ Decyzja jest ostateczna, a plik trafia do `00 Inbox/Archiwum/`. Jeśli zatwierdz
 Usługa sama robi raport dzienny o `JARVIS_DAILY_REPORT_TIME` i miesięczny pierwszego dnia miesiąca
 (za poprzedni). Raport dzienny zastępuje wtedy ten zrobiony wcześniej ręcznie. Jeśli usługa była
 wyłączona, po starcie nadrabia tylko ostatni zaległy raport, a starsze zrobisz komendą z `--date`.
-Po błędzie modelu próbuje ponownie co 30 minut. Rozmowy po godzinie raportu nie trafiają do niego;
-dopisze je ponowne `jarvis report daily --date`.
+Po błędzie modelu próbuje ponownie co 30 minut.
+
+Raport dzienny obejmuje rozmowy od końca poprzedniego raportu, więc te po godzinie raportu
+i z dni bez raportu trafiają do następnego. Okres jest zapisany w polach `od` i `do` na początku
+pliku; nie zmieniaj ich, bo od `do` zaczyna się następny raport. Pierwszy raport obejmuje bieżący
+dzień. Liczby w sekcji „Agenci” dotyczą zawsze samego dnia z nazwy pliku.
 
 `jarvis report daily` zapisuje w vaulcie `30 Raporty/Dzienne/YYYY-MM-DD.md`: streszczenie rozmów
 (pisze je model z `JARVIS_CHAT_MODEL`) oraz liczbę zadań zrobionych, zablokowanych i wywołań modelu.
-Dzień bez rozmów daje same liczby, bez wywołania modelu. Ponowna komenda zastępuje raport z tego
+Okres bez rozmów daje same liczby, bez wywołania modelu. Ponowna komenda zastępuje raport z tego
 dnia, także Twoje poprawki w pliku. Tokeny, klucze i wpisy w stylu `.env` są zastępowane tekstem
 `[ukryto]`.
 
@@ -272,21 +302,26 @@ notatki trafiają do modelu, a w odpowiedzi także do Telegrama, jeśli tam rozm
 
 ## Głos
 
-Najpierw pobierz głos Piper (raz):
+Najpierw pobierz polskie głosy Piper (raz, trzy głosy po ok. 60 MB):
 
 ```bash
 uv run python scripts/download_models.py
 ```
 
-Model rozpoznawania mowy pobiera się sam przy pierwszym użyciu (`small` to ok. 460 MB). Oba
-trafiają do `models/`.
+Model rozpoznawania mowy pobiera się sam przy pierwszym użyciu (na karcie NVIDIA
+`medium`, ok. 1,5 GB; na procesorze `small`, ok. 460 MB). Wszystko trafia do `models/`.
 
 Samo mówienie działa bez usługi:
 
 ```bash
 uv run jarvis say "Dzień dobry"                               # wypowiedz tekst
 uv run jarvis say "Dzień dobry" --output powitanie.wav        # zapisz do pliku WAV
+uv run jarvis say "Dzień dobry" --voice pl_PL-gosia-medium    # innym głosem
+uv run jarvis voices                                          # wypisz głosy i odtwórz każdy
 ```
+
+Wybrany głos wpisz do `.env` jako `JARVIS_TTS_VOICE`. Działa w `say`, `voice` i głosówkach
+Telegrama po ponownym uruchomieniu programu.
 
 Rozmowa głosowa wymaga działającej usługi (`jarvis serve`) i mikrofonu:
 
@@ -300,20 +335,28 @@ uv run jarvis voice --wake                                    # bez klawiatury
 |---|---|---|---|
 | `voice` | Enter | Enter | „koniec” + Enter albo Ctrl+C |
 | `voice --vad` | Enter | cisza po wypowiedzi | „koniec” + Enter albo Ctrl+C |
-| `voice --wake` | „hey Jarvis”, a w trakcie rozmowy sama mowa | cisza po wypowiedzi | Ctrl+C |
+| `voice --wake` | „Jarvis”, a w trakcie rozmowy sama mowa | cisza po wypowiedzi | Ctrl+C |
 
-W trybie `--wake` po „hey Jarvis” poczekaj na krótki sygnał i dopiero wtedy mów. Potem rozmowa
-trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mówi, mikrofon jest
-wyłączony, więc nie da się mu przerwać głosem.
+W trybie `--wake` powiedz pytanie od razu z imieniem („Jarvis, jaka jutro pogoda?”) albo samo
+„Jarvis” i po krótkim sygnale mów dalej. Imienia szuka w mowie lekki model lokalny. Potem rozmowa
+trwa bez wake worda: po każdej odpowiedzi Jarvis od razu słucha dalej. Gdy mówi,
+przerwiesz mu, mówiąc „Jarvis”, albo spacją w terminalu (tylko Windows): milknie, daje sygnał i
+słucha nowej wypowiedzi. Nowe polecenie powiedz po sygnale. Gdy zdanie Jarvisa samo zawiera jego
+imię, głos go nie przerwie, żeby nie reagował na własne echo; spacja działa zawsze.
 
-Jarvis zasypia (niższy sygnał) i znów czeka na „hey Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
-sekund nic nie powiesz albo gdy powiesz „śpij” lub „Jarvis, śpij”. Po ponownym wybudzeniu
+Jarvis zasypia (niższy sygnał) i znów czeka na „Jarvis”, gdy przez `JARVIS_AWAKE_TIMEOUT_S`
+sekund nic nie powiesz albo gdy powiesz „kończymy” lub „Jarvis, kończymy”
+(`JARVIS_SLEEP_WORDS`); wtedy odpowiada „Dobrze”. Po ponownym wybudzeniu
 rozmowa trwa dalej, chyba że minęła przerwa z `JARVIS_SESSION_IDLE_MIN`. Dźwięki krótsze niż
-0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „tak”) może zostać zignorowane. Wyjątkiem
-jest „śpij”, które działa niezależnie od długości.
+0,25 s są pomijane, więc bardzo krótkie słowo (np. samo „nie”) może zostać zignorowane. Niezależnie
+od długości działają „kończymy” oraz „tak”, „rozwiń” i „dalej” zaraz po pytaniu „Rozwinąć?”.
 
 Po chwilowym błędzie usługi Jarvis mówi „Nie udało się, spróbuj jeszcze raz” i słucha dalej;
 trzy takie błędy z rzędu kończą tryb.
+
+Z długiej odpowiedzi słychać tylko pierwsze zdania (`JARVIS_VOICE_MAX_SENTENCES`) i pytanie
+„Rozwinąć?”. Powiedz „tak”, „rozwiń” albo „dalej” (`JARVIS_EXPAND_WORDS`), a Jarvis przeczyta
+resztę bez wywołania modelu. Każda inna wypowiedź to zwykłe pytanie, a reszta przepada.
 
 Markdown z odpowiedzi (pogrubienia, listy, linki) nie jest czytany, a bloki kodu i tabele są
 pomijane. Pełny tekst widać na ekranie.
@@ -329,6 +372,19 @@ Claude = klod
 
 Podmieniane są całe słowa, bez względu na wielkość liter i tylko w mowie. Odmiana („GitHuba”)
 wymaga osobnego wpisu. Zmiana pliku działa po ponownym uruchomieniu `jarvis voice`.
+
+Nazwy, które Jarvis źle rozpoznaje, dopisz do pliku `private/stt-hints.txt` (opcjonalny, w tym
+samym katalogu), po jednej w linii:
+
+```
+# komentarz
+GitHub
+Obsidian
+```
+
+To podpowiedź dla modelu mowy w `jarvis voice` i w głosówkach Telegrama, a nie gwarancja. Trzymaj
+listę krótką (do kilkudziesięciu słów), bo model czyta tylko jej początek. Lekki model, który
+szuka imienia, jej nie dostaje. Zmiana działa po ponownym uruchomieniu programu.
 
 Dobór modelu i czasy działania: [`docs/voice-benchmark.md`](docs/voice-benchmark.md).
 Sprawdzenie na własnym sprzęcie i rozwiązywanie problemów:
@@ -404,6 +460,7 @@ pomijane. Uruchomisz je jawnie, np. `uv run pytest -m live`.
 - [`docs/voice-benchmark.md`](docs/voice-benchmark.md): pomiary głosu i rekomendowany model
 - [`docs/voice-manual-test.md`](docs/voice-manual-test.md): test ręczny trybu głosowego
 - [`docs/live-test-2-5.md`](docs/live-test-2-5.md): test na żywo rozmowy, wymowy i `jarvis run`
+- [`docs/live-test-5-5.md`](docs/live-test-5-5.md): test na żywo budzenia imieniem, przerywania, głosów i zlecania pracy
 - [`docs/telegram-notes.md`](docs/telegram-notes.md): notatki o Telegram Bot API i bibliotece bota
 - [`docs/telegram-manual-test.md`](docs/telegram-manual-test.md): test ręczny bota, Inboxu i raportów
 - [`docs/telegram-security.md`](docs/telegram-security.md): co widzi Telegram i czego bot nie wysyła

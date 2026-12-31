@@ -1,6 +1,6 @@
 # Dług techniczny
 
-Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3, 4 i 5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
+Uwagi niekrytyczne z przeglądów faz 1, 2, 2.5, 3, 4, 5 i 5.5. Punkty z ✅ są naprawione (w nawiasie numer zadania),
 a 🟡 częściowo: dopisek mówi, co zostało.
 
 # Faza 1: rdzeń
@@ -21,8 +21,8 @@ zadaniu:
   użytkownika trafią do commita `[T-NNNN]`. Jeśli Friday zmieni `.gitignore`, pliki prywatne
   też mogą zostać zacommitowane lokalnie. Nie ma też sprawdzenia, czy bieżąca gałąź to `main`.
   Jeśli Friday sam zrobi commit, zadanie dostaje `done` z wpisem „brak zmian do commita”.
-  Zostało: ten ostatni przypadek, nowy `.gitignore` w podkatalogu, który ignoruje sam siebie,
-  oraz zmiany dodane ręcznie między limitem a wznowieniem (trafią do commita Fridaya).
+  Zostało: ten ostatni przypadek i nowy `.gitignore` w podkatalogu, który ignoruje sam siebie.
+  Zmiany dodane ręcznie między limitem a wznowieniem wstrzymują je od 29.3.
 - ✅ (14.2) **Przerwanie procesu zostawia zadanie w toku (`friday.py`).** `except Exception` nie łapie
   `CancelledError` ani `KeyboardInterrupt`. Zatrzymanie `jarvis serve` w trakcie pracy
   zostawia zadanie w `in_progress` albo `review`, a API i CLI nie pozwalają go odblokować.
@@ -134,7 +134,7 @@ kolejki.
 
 # Faza 3: Telegram i raporty
 
-- **Wznowienie po limicie z kolejki (`runqueue.py`, `friday.py`).** Wznowienie nie sprawdza
+- ✅ (29.3) **Wznowienie po limicie z kolejki (`runqueue.py`, `friday.py`).** Wznowienie nie sprawdza
   czystości drzewa. Jeśli takie zadanie czeka za innym, które skończy się `blocked` i zostawi
   zmiany, ruszy samo na cudzych zmianach i może je zacommitować jako swoje.
 - **Zdarzenia (`events.py`, `telegram_events.py`).** `events.jsonl` rośnie bez ograniczeń i jest w
@@ -156,17 +156,17 @@ SDK w raporcie miesięcznym nie psuje gotowego raportu dziennego.
 
 Do zrobienia:
 
-- **Wznowienie po limicie z kolejki** (pierwszy punkt tej sekcji) potwierdzono w próbie: commit
-  drugiego zadania zawierał zmiany odrzucone w pierwszym. Pomysł: zapamiętać przy limicie, czy drzewo
-  było czyste, i wtedy wymagać tego przy wznowieniu.
+- ✅ (29.3) **Wznowienie po limicie z kolejki** (pierwszy punkt tej sekcji) potwierdzono w próbie: commit
+  drugiego zadania zawierał zmiany odrzucone w pierwszym. Teraz przy limicie zapisywany jest skrót
+  zmian w drzewie, a wznowienie wymaga takiego samego albo czystego drzewa.
 - **Niepełna odpowiedź modelu (`monthly_report.py`).** Gdy model zwróci tylko część z czterech sekcji,
   pozostałe dostają „Brak.”, a dni liczą się jako ujęte i mogą zostać usunięte. Tak samo skrócona
   wersja z jedną sekcją zastąpi pełną.
 - **Trwały błąd raportu dziennego wstrzymuje miesięczny (`report_schedule.py`).** Oba mają wspólne
   ponawianie co 30 minut.
-- **Dni bez raportu przepadają po cichu (`report_schedule.py`).** Po dłuższej przerwie usługa
-  nadrabia tylko ostatni dzień, a zapis rozmów z pozostałych znika po 35 dniach. Przydałoby się
-  ostrzeżenie z listą takich dni.
+- ~~Dni bez raportu przepadają po cichu.~~ Naprawione w 29.2: raport zaczyna się tam, gdzie skończył
+  się poprzedni, więc obejmuje też rozmowy z dni bez raportu (najwyżej 35 dni wstecz, bo tyle jest
+  przechowywany ich zapis).
 - **Zepsuta sesja w Telegramie (`telegram.py`).** Gdy wznowienie rozmowy stale kończy się błędem
   modelu, pomaga dopiero `/nowa` albo przerwa z `JARVIS_SESSION_IDLE_MIN`.
 
@@ -207,3 +207,46 @@ Do zrobienia:
 - **Nieudane logowanie przy starcie okna (`app.js`).** Gdy działająca już usługa odpowiada dłużej niż
   10 s, okno pokazuje formularz tokenu, zamiast ponowić próbę. Pomaga ponowne uruchomienie aplikacji.
 - `ruff format --check` zgłasza blok kodu w `docs/desktop-notes.md`.
+
+# Faza 5.5: poprawki po testach na żywo
+
+Uwagi niekrytyczne z recenzji zadań i przeglądu fazy 5.5 (zadanie 30.1).
+
+## Głos
+
+- **Budzenie przy ciągłej mowie (`wake.py`).** Gdy po „Jarvis” ktoś w tle mówi bez przerwy, wybudzenie
+  następuje dopiero po ciszy albo po 120 s.
+- **Imię spoza listy (`handsfree.py`).** Gdy główny model zapisze imię inaczej niż w `JARVIS_WAKE_WORDS`,
+  do usługi idzie cały tekst razem z nim.
+- **Szyk słowa kończącego.** „Kończymy, Jarvis” nie usypia, a imię przed słowem kończącym jest stałe
+  i nie zależy od `JARVIS_WAKE_WORDS`.
+- **Podwójne „Rozwinąć?” (`speech.py`).** Gdy model sam doda to pytanie do odpowiedzi dłuższej niż limit,
+  pada ono dwa razy, a drugie „tak” idzie do modelu. Brak na to testu.
+- **Wspólny lekki model (`stt.py`).** Gdy błąd GPU trafi naraz w nasłuch i przerywanie, jedno z nich
+  zgłosi błąd zamiast przejść na procesor.
+- **Przejście na procesor bez sieci.** `small` może wymagać pobrania dopiero w chwili awarii karty.
+  Można go pobierać z góry w `download_models.py`.
+- **Przerwana reszta odpowiedzi (`ptt.py`).** Po przerwaniu czytania reszty jest ona już skasowana, więc
+  „dalej” idzie do modelu.
+- **Brak pliku logu w `jarvis voice`.** Ostrzeżenie o przejściu na procesor widać tylko w terminalu.
+- **Pomiary (`voice-benchmark.md`).** GPU mierzono przy włączonej grze, nasłuch budzący na `float32`
+  (domyślny jest `int8`), a tabele syntezy są z głosu `darkman`. `large-v3` warto zmierzyć ponownie.
+
+## Zlecenia, kolejka i raporty
+
+- **Nieudany zapis decyzji (`decisions.py`).** Zostaje zadanie `todo` przy propozycji `pending`, więc
+  ponowne kliknięcie utworzy drugie.
+- **Stała nazwa „Friday”** w tekstach Telegrama i aplikacji. Do zmiany przy drugim agencie.
+- **Odmowa tuż przed startem (`limit_resume.py`).** Gdy repo zmieni się w ostatniej chwili, usługa nie
+  ponowi wznowienia po limicie do restartu. Zdarzenie o odmowie jest wysyłane.
+- **`git stash` a wznowienie po limicie (`friday.py`).** Odmowa z powodu zmian w repo radzi
+  `git stash -u`. Jeśli zmiany zostawiło zadanie wstrzymane limitem, wznowi się ono potem na czystym
+  drzewie z poleceniem „kontynuuj”, bez swoich plików. Polecenie wznowienia powinno wtedy o tym mówić.
+- **Zlecenie w kolejce za zadaniem z limitem (`runqueue.py`).** Dostaje odmowę przez pozostawione zmiany,
+  zostaje `todo` i nie ruszy samo po wznowieniu. Powiadomienie o odmowie przychodzi.
+- **Powiadomienie o limicie w Telegramie (`telegram_events.py`)** nie mówi, że zadanie wznowi się samo.
+- **Wznowienie po limicie nie było sprawdzone na prawdziwym limicie**, tylko na atrapie SDK.
+- **Jesienna zmiana czasu (`report_period.py`).** Raport zrobiony ręcznie między 2:00 a 3:00 może pominąć
+  turę z powtórzonej godziny.
+- **Raport z ostatniego dnia miesiąca.** Rozmowy po godzinie raportu trafiają do raportu miesięcznego
+  z następnego miesiąca.

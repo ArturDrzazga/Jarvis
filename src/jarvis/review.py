@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import subprocess
@@ -60,6 +61,8 @@ OUTCOME_TIMEOUT = "timeout"
 TIMEOUT_TEXT = "Recenzent nie skończył przed upływem limitu czasu zadania."
 NO_RESULT_TEXT = "Sesja recenzenta zakończyła się bez wyniku."
 NO_CHANGES_TEXT = "brak zmian do commita"
+CLEAN_TREE = "czyste"
+TREE_HASH_CHARS = 16
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +77,14 @@ class Verdict:
 
     `outcome` jak w silniku (`ok`, `rate_limit`, `model_error`, `timeout`); `approved` ma sens
     tylko przy `ok`. Odpowiedź bez rozpoznanego werdyktu liczy się jako `CHANGES_REQUESTED`.
+    `resets_at` jak w `Reply`.
     """
 
     outcome: str
     approved: bool
     text: str
     session_id: str | None = None
+    resets_at: int | None = None
 
 
 CommitFn = Callable[[Path, str], str]
@@ -156,6 +161,27 @@ def git_commit(workdir: Path, message: str) -> str:
     return run_git(workdir, "rev-parse", "--short", "HEAD").strip()
 
 
+def tree_state(workdir: Path) -> str:
+    """Skrót niezacommitowanych zmian (ścieżki i treść plików) albo `CLEAN_TREE`.
+
+    Ten sam skrót oznacza te same zmiany. Błąd gita lub odczytu pliku → `CommitError`.
+    """
+    options = ("--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    entries = [entry for entry in run_git(workdir, "status", *options).split("\0") if entry]
+    if not entries:
+        return CLEAN_TREE
+    root = Path(run_git(workdir, "rev-parse", "--show-toplevel").strip())
+    digest = hashlib.sha256()
+    for name in sorted(entry[3:] for entry in entries):  # wpis: dwie litery stanu, spacja, ścieżka
+        path = root / name
+        try:
+            content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "-"
+        except OSError as error:
+            raise CommitError(f"nie można odczytać {name}: {error}") from error
+        digest.update(f"{name}\0{content}\0".encode())
+    return digest.hexdigest()[:TREE_HASH_CHARS]
+
+
 def run_git(workdir: Path, *args: str) -> str:
     """Uruchom `git` w `workdir`; niezerowy kod → `CommitError` z komunikatem gita."""
     try:
@@ -195,7 +221,7 @@ class Reviewer:
                 COMPONENT, duration_ms, outcome, session_id=turn.session_id, task_id=task.id
             )
         approved = reply.outcome == OUTCOME_OK and parse_verdict(reply.text)
-        return Verdict(reply.outcome, approved, reply.text, reply.session_id)
+        return Verdict(reply.outcome, approved, reply.text, reply.session_id, reply.resets_at)
 
     async def _session(self, turn: Turn, task: Task, round_no: int, deadline: float) -> Reply:
         """Sesja SDK do `deadline`; błędy SDK, sieci i przekroczenie czasu dają `outcome`."""

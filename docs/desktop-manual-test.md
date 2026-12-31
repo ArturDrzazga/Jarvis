@@ -61,7 +61,7 @@ prawdziwego Fridaya, więc wybierz małe zadanie; zużywa to limit subskrypcji.
 
 ## 5. Inbox
 
-Potrzebne są trzy propozycje. Poproś Jarvisa w rozmowie o zaproponowanie dwóch małych zadań
+Potrzebne są trzy propozycje. Poproś Jarvisa w rozmowie o zaproponowanie dwóch małych zadań na później
 i uruchomienia istniejącego zadania `todo`. Krok 30 uruchamia prawdziwego Fridaya, więc wybierz
 małe zadanie; zużywa to limit subskrypcji.
 

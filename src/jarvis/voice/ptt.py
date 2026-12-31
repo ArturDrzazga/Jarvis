@@ -3,17 +3,21 @@
 Z detektorem mowy (`--vad`) nagranie kończy się samo, gdy mówca zamilknie.
 
 Klient bez logiki Jarvisa: rozpoznany tekst idzie do usługi, a jej odpowiedź jest tylko
-wypowiadana. Wszystkie zależności (nagrywanie, STT, usługa, głos) są wstrzykiwane.
+wypowiadana, a z długiej tylko początek i „Rozwinąć?”. Wszystkie zależności (nagrywanie,
+STT, usługa, głos) są wstrzykiwane.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from queue import Empty, SimpleQueue
 from typing import Any, Protocol
 
+from jarvis.config import DEFAULT_EXPAND_WORDS, DEFAULT_VOICE_MAX_SENTENCES
 from jarvis.session import SessionIdle
+from jarvis.voice.speech import plain_words, split_reply
 from jarvis.voice.stt import SAMPLE_RATE
 from jarvis.voice.tts import SAMPLE_WIDTH, Audio, TtsError
 from jarvis.voice.vad import VadState
@@ -126,16 +130,22 @@ class VoiceLoop:
 
     `new_detector` (jeden detektor na wypowiedź) włącza kończenie nagrania ciszą.
     `idle` zaczyna nową sesję po długiej przerwie w rozmowie.
+    Z odpowiedzi słychać najwyżej `max_sentences` zdań; `rest` to jej niewypowiedziana reszta,
+    czytana lokalnie, gdy następna wypowiedź składa się ze słów `expand_words`.
+    `speak` zwraca `True`, gdy mówienie zostało przerwane.
     """
 
     chat: Callable[[str, str | None], dict[str, Any]]
     transcribe: Callable[[Audio], str]
-    speak: Callable[[str], None]
+    speak: Callable[[str], bool | None]
     recorder: Recorder
     prompt: Callable[[str], str] = input
     echo: Callable[[str], None] = print
     new_detector: Callable[[], Detector] | None = None
     idle: SessionIdle = field(default_factory=SessionIdle)
+    max_sentences: int = DEFAULT_VOICE_MAX_SENTENCES
+    expand_words: Collection[str] = DEFAULT_EXPAND_WORDS
+    rest: str = field(default="", init=False)
 
     def run(self, session_id: str | None = None) -> str | None:
         """Tury do „koniec” albo końca wejścia; zwraca id ostatniej sesji."""
@@ -150,19 +160,18 @@ class VoiceLoop:
             session_id = self.turn(session_id)
 
     def turn(self, session_id: str | None) -> str | None:
-        """Jedna tura: nagranie → tekst → usługa → głos. Zwraca id sesji."""
+        """Jedna tura: nagranie → tekst → usługa albo reszta odpowiedzi → głos. Zwraca id sesji."""
         audio = self.record()
         session_id = self.idle.current(session_id)
-        reply = self.ask(audio, session_id)
-        if reply is None:
-            return session_id
-        self.say(reply["text"])
-        return reply.get("session_id") or session_id
-
-    def ask(self, audio: Audio, session_id: str | None) -> dict[str, Any] | None:
-        """Nagranie → tekst → odpowiedź usługi; `None`, gdy nic nie słychać."""
         text = self.hear(audio)
-        return self.answer(text, session_id) if text else None
+        if not text:
+            return session_id
+        if rest := self.take_rest(text):
+            self.say(rest)
+            return session_id
+        reply = self.answer(text, session_id)
+        self.say(self.shorten(reply["text"]))
+        return reply.get("session_id") or session_id
 
     def hear(self, audio: Audio) -> str:
         """Rozpoznany i wypisany tekst nagrania; pusty, gdy nic nie słychać."""
@@ -177,12 +186,33 @@ class VoiceLoop:
         self.echo(f"Jarvis: {reply['text']}")
         return reply
 
-    def say(self, text: str) -> None:
-        """Wypowiedz odpowiedź; błąd głosu nie przerywa rozmowy (tekst jest już wypisany)."""
+    def shorten(self, text: str) -> str:
+        """Część odpowiedzi do wypowiedzenia; reszta czeka na prośbę o rozwinięcie."""
+        spoken, self.rest = split_reply(text, self.max_sentences)
+        return spoken
+
+    def wants_rest(self, text: str) -> bool:
+        """Czy tekst prosi o czekającą resztę: same słowa z listy, np. „Tak, rozwiń”."""
+        words = "|".join(re.escape(plain_words(word)) for word in self.expand_words)
+        pattern = rf"(?:{words})(?: (?:{words}))*"
+        return bool(self.rest) and re.fullmatch(pattern, plain_words(text)) is not None
+
+    def take_rest(self, text: str) -> str:
+        """Reszta odpowiedzi, gdy tekst o nią prosi, inaczej pusty tekst. Każdy tekst ją zużywa."""
+        rest = self.rest if self.wants_rest(text) else ""
+        self.rest = ""
+        return rest
+
+    def say(self, text: str) -> bool:
+        """Wypowiedz odpowiedź; `True`, gdy ktoś ją przerwał.
+
+        Błąd głosu nie przerywa rozmowy (tekst jest już wypisany).
+        """
         try:
-            self.speak(text)
+            return bool(self.speak(text))
         except TtsError as exc:
             self.echo(str(exc))
+            return False
 
     def record(
         self,

@@ -60,7 +60,7 @@ W miejsce `T-0001` wpisz ID, które poda bot.
 
 | Nr | Krok | Oczekiwany wynik | OK? |
 |---:|---|---|---|
-| 11 | „Zaproponuj zadanie: funkcja is_even(n) w pakiecie friday_test, z testami” | W ciągu kilkunastu sekund przychodzi propozycja z przyciskami; plik `P-….md` jest w `00 Inbox/` | |
+| 11 | „Zaproponuj zadanie na później: funkcja is_even(n) w pakiecie friday_test, z testami” | W ciągu kilkunastu sekund przychodzi propozycja z przyciskami; plik `P-….md` jest w `00 Inbox/` | |
 | 12 | Kliknij ❌ Odrzuć | „❌ Odrzucona.”, przyciski znikają, plik jest w `00 Inbox/Archiwum/`, zadanie nie powstało | |
 | 13 | Powtórz krok 11 i kliknij ✅ Zatwierdź | „✅ Zatwierdzona. Utworzono zadanie T-0001.” | |
 | 14 | „Zaproponuj uruchomienie zadania T-0001”, ale nic nie klikaj; wyślij `/inbox` | Ta sama propozycja drugi raz, z przyciskami; Friday nie zaczął pracy | |
@@ -92,8 +92,7 @@ miesiąca zrób go tą samą komendą jeszcze raz.
 ## Po teście
 
 - Zamknij terminale 1 i 2. W nowych obowiązują znowu wartości z `.env`.
-- Rozmowy po godzinie z kroku 22 nie trafią do dzisiejszego raportu; dopisze je ponowne
-  `uv run jarvis report daily`.
+- Rozmowy po godzinie z kroku 22 trafią do jutrzejszego raportu.
 - Zapisz kroki, które się nie udały, razem z tekstem z ekranu.
 
 ## Gdy coś nie działa

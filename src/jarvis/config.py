@@ -23,14 +23,24 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_FRIDAY_BRANCH = "main"
-DEFAULT_STT_MODEL = "small"
-DEFAULT_STT_DEVICE = "cpu"
+DEFAULT_STT_DEVICE = "auto"
 DEFAULT_VAD_SILENCE_MS = 800
+DEFAULT_TTS_VOICE = "pl_PL-mc_speech-medium"
+DEFAULT_WAKE_ENGINE = "whisper"
+DEFAULT_WAKE_STT_MODEL = "base"
+DEFAULT_WAKE_WORDS = ("jarvis", "dżarwis", "dżarvis", "jarwis")
 DEFAULT_WAKE_THRESHOLD = 0.5
 DEFAULT_AWAKE_TIMEOUT_S = 60
+DEFAULT_VOICE_MAX_SENTENCES = 2
+DEFAULT_EXPAND_WORDS = ("tak", "rozwiń", "dalej")
+DEFAULT_SLEEP_WORDS = ("kończymy",)
 DEFAULT_SESSION_IDLE_MIN = 30
 DEFAULT_DAILY_REPORT_TIME = "21:00"
 STT_DEVICES = frozenset({"cpu", "cuda", "auto"})
+# Typy z CTranslate2, które obsługuje tylko GPU, i te, które działają także na CPU.
+STT_GPU_COMPUTE_TYPES = frozenset({"float16", "int8_float16", "bfloat16", "int8_bfloat16"})
+STT_COMPUTE_TYPES = STT_GPU_COMPUTE_TYPES | {"int8", "int8_float32", "int16", "float32"}
+WAKE_ENGINES = frozenset({"whisper", "openwakeword"})
 # Tylko aliasy objęte subskrypcją: `fable` i warianty `[1m]` mogą zużywać płatne kredyty.
 CHAT_MODELS = ("haiku", "sonnet", "opus")
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASS|HASLO|CREDENTIAL", re.IGNORECASE)
@@ -56,11 +66,19 @@ class Settings:
     friday_branch: str
     log_level: str
     chat_model: str | None
-    stt_model: str
+    stt_model: str | None
     stt_device: str
+    stt_compute_type: str | None
+    tts_voice: str
     vad_silence_ms: int
+    wake_engine: str
+    wake_stt_model: str
+    wake_words: tuple[str, ...]
     wake_threshold: float
     awake_timeout_s: int
+    voice_max_sentences: int
+    expand_words: tuple[str, ...]
+    sleep_words: tuple[str, ...]
     session_idle_min: int
     daily_report_time: time
     telegram_bot_token: str | None = field(repr=False)
@@ -96,11 +114,19 @@ def load_settings(
         friday_branch=values.get("FRIDAY_BRANCH") or DEFAULT_FRIDAY_BRANCH,
         log_level=_log_level(values.get("JARVIS_LOG_LEVEL") or DEFAULT_LOG_LEVEL),
         chat_model=_chat_model(values.get("JARVIS_CHAT_MODEL")),
-        stt_model=values.get("JARVIS_STT_MODEL") or DEFAULT_STT_MODEL,
+        stt_model=values.get("JARVIS_STT_MODEL") or None,
         stt_device=_stt_device(values.get("JARVIS_STT_DEVICE") or DEFAULT_STT_DEVICE),
+        stt_compute_type=_stt_compute_type(values.get("JARVIS_STT_COMPUTE_TYPE")),
+        tts_voice=_tts_voice(values),
         vad_silence_ms=_vad_silence_ms(values.get("JARVIS_VAD_SILENCE_MS")),
+        wake_engine=_wake_engine(values.get("JARVIS_WAKE_ENGINE") or DEFAULT_WAKE_ENGINE),
+        wake_stt_model=values.get("JARVIS_WAKE_STT_MODEL") or DEFAULT_WAKE_STT_MODEL,
+        wake_words=_words(values, "JARVIS_WAKE_WORDS", DEFAULT_WAKE_WORDS),
         wake_threshold=_wake_threshold(values.get("JARVIS_WAKE_THRESHOLD")),
         awake_timeout_s=_awake_timeout_s(values.get("JARVIS_AWAKE_TIMEOUT_S")),
+        voice_max_sentences=_voice_max_sentences(values.get("JARVIS_VOICE_MAX_SENTENCES")),
+        expand_words=_words(values, "JARVIS_EXPAND_WORDS", DEFAULT_EXPAND_WORDS),
+        sleep_words=_words(values, "JARVIS_SLEEP_WORDS", DEFAULT_SLEEP_WORDS),
         session_idle_min=_session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN")),
         daily_report_time=_daily_report_time(values.get("JARVIS_DAILY_REPORT_TIME")),
         telegram_bot_token=values.get("TELEGRAM_BOT_TOKEN") or None,
@@ -126,6 +152,19 @@ def load_session_idle_min(
     """Sama przerwa kończąca rozmowę, bez wymagania reszty konfiguracji."""
     values = _merge(environ if environ is not None else os.environ, env_file)
     return _session_idle_min(values.get("JARVIS_SESSION_IDLE_MIN"))
+
+
+def load_tts_voice(
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = DEFAULT_ENV_FILE,
+) -> str:
+    """Sama nazwa głosu Piper, bez wymagania reszty konfiguracji (np. dla `jarvis say`)."""
+    return _tts_voice(_merge(environ if environ is not None else os.environ, env_file))
+
+
+def _tts_voice(values: Mapping[str, str]) -> str:
+    """Nazwa głosu z `JARVIS_TTS_VOICE` albo domyślna."""
+    return values.get("JARVIS_TTS_VOICE") or DEFAULT_TTS_VOICE
 
 
 def _private_dir(values: Mapping[str, str]) -> Path:
@@ -203,6 +242,15 @@ def _vad_silence_ms(raw: str | None) -> int:
     return silence_ms
 
 
+def _wake_engine(raw: str) -> str:
+    """Sprawdź silnik budzenia w `voice --wake`."""
+    engine = raw.lower()
+    if engine not in WAKE_ENGINES:
+        allowed = ", ".join(sorted(WAKE_ENGINES))
+        raise ConfigError(f"JARVIS_WAKE_ENGINE={raw!r} jest nieznane. Dozwolone: {allowed}.")
+    return engine
+
+
 def _wake_threshold(raw: str | None) -> float:
     """Sparsuj próg wykrycia wake word (liczba większa od 0 i mniejsza od 1)."""
     if not raw:
@@ -227,6 +275,32 @@ def _awake_timeout_s(raw: str | None) -> int:
     if timeout_s <= 0:
         raise ConfigError(f"JARVIS_AWAKE_TIMEOUT_S={timeout_s} musi być większe od zera.")
     return timeout_s
+
+
+def _voice_max_sentences(raw: str | None) -> int:
+    """Sparsuj limit zdań mówionych bez pytania „Rozwinąć?” (dodatnia liczba całkowita)."""
+    if not raw:
+        return DEFAULT_VOICE_MAX_SENTENCES
+    try:
+        limit = int(raw)
+    except ValueError:
+        raise ConfigError(
+            f"JARVIS_VOICE_MAX_SENTENCES={raw!r} nie jest liczbą całkowitą."
+        ) from None
+    if limit <= 0:
+        raise ConfigError(f"JARVIS_VOICE_MAX_SENTENCES={limit} musi być większe od zera.")
+    return limit
+
+
+def _words(values: Mapping[str, str], name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """Sparsuj listę słów rozdzielonych przecinkami ze zmiennej `name`."""
+    raw = values.get(name)
+    if not raw:
+        return default
+    words = tuple(word.strip() for word in raw.split(",") if re.search(r"\w", word))
+    if not words:
+        raise ConfigError(f"{name}={raw!r} nie zawiera żadnego słowa.")
+    return words
 
 
 def _session_idle_min(raw: str | None) -> int:
@@ -298,3 +372,17 @@ def _stt_device(raw: str) -> str:
         allowed = ", ".join(sorted(STT_DEVICES))
         raise ConfigError(f"JARVIS_STT_DEVICE={raw!r} jest nieznane. Dozwolone: {allowed}.")
     return device
+
+
+def _stt_compute_type(raw: str | None) -> str | None:
+    """Sprawdź typ obliczeń STT; pusty oznacza dobór do urządzenia (`None`)."""
+    if not raw:
+        return None
+    compute_type = raw.lower()
+    if compute_type not in STT_COMPUTE_TYPES:
+        allowed = ", ".join(sorted(STT_COMPUTE_TYPES))
+        raise ConfigError(
+            f"JARVIS_STT_COMPUTE_TYPE={raw!r} jest nieznany. Dozwolone: {allowed} "
+            "albo puste (dobór automatyczny)."
+        )
+    return compute_type

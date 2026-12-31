@@ -181,7 +181,7 @@ def test_refused_run_explains_reason(client: TestClient, tmp_path: Path) -> None
 
 def test_inbox_view_names_every_type_and_decision() -> None:
     script = _static("inbox.js")
-    types = re.search(r"const PROPOSAL_TYPES = \{(.*?)\}", script)
+    types = re.search(r"const PROPOSAL_TYPES = \{(.*?)\}", script, re.DOTALL)
     decisions = re.search(r"const DECISIONS = \{(.*?)\}", script)
     assert types and decisions
     assert set(re.findall(r"(\w+):", types[1])) == set(PROPOSAL_TYPES)

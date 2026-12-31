@@ -7,6 +7,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from aiogram import Bot, Dispatcher, F
@@ -51,7 +52,8 @@ API_ERROR_TEXT = "Błąd Telegrama ({name}). Spróbuj ponownie."
 
 logger = logging.getLogger(__name__)
 
-type ChatCall = Callable[[str, str | None], dict[str, Any]]  # `JarvisClient.chat`
+# `JarvisClient.chat`: wiadomość, id sesji i opcjonalnie `mode` (głosówki: `voice`)
+type ChatCall = Callable[..., dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -245,7 +247,8 @@ def build_dispatcher(
             text = await _hear(message, voice)
             if not text:
                 return
-            reply = await _answer(message, text, conversation, chat, secrets)
+            voice_chat = partial(chat, mode="voice")
+            reply = await _answer(message, text, conversation, voice_chat, secrets)
             if reply and voice.synthesize:
                 await _speak(message, reply, voice.synthesize)
 

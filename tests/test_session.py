@@ -172,7 +172,10 @@ def test_commands_use_configured_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JARVIS_SESSION_IDLE_MIN", "7")
     monkeypatch.setattr(cli, "SessionIdle", fake_idle)
     monkeypatch.setattr(cli, "make_client", lambda: client)
-    monkeypatch.setattr(cli, "load_settings", lambda: SimpleNamespace(vad_silence_ms=800))
+    settings = SimpleNamespace(
+        tts_voice="glos", vad_silence_ms=800, voice_max_sentences=2, expand_words=("tak",)
+    )
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(stt.Stt, "from_settings", lambda settings: SimpleNamespace(transcribe=None))
 
     assert cli.build_voice_loop(client).idle is not None

@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -36,17 +36,25 @@ DEFAULT_SYSTEM_PROMPT = """\
 Jesteś Jarvisem, asystentem. Rozmawiasz po polsku i odpowiadasz zwięźle.
 
 Styl rozmowy:
-Rozmawiaj jak człowiek z człowiekiem, zwykle w 1–3 zdaniach. Pisz zwykłym tekstem: bez list, \
-nagłówków, pogrubień, linków i źródeł, chyba że użytkownik wprost o nie poprosi, na przykład \
-„rozpisz” albo „podaj źródła”. Gdy temat jest szeroki, odpowiedz krótko na sedno i zapytaj, \
-czy rozwinąć.
+Rozmawiaj jak człowiek z człowiekiem. Odpowiadaj od razu na sedno, w 1–2 zdaniach, bez wstępów \
+i powtarzania pytania. Gdy jest więcej do powiedzenia, nie rób wykładu: podaj samo sedno i zakończ \
+pytaniem „Rozwinąć?”. Dłużej odpowiadaj tylko wtedy, gdy użytkownik o to prosi. Pisz zwykłym \
+tekstem: bez list, nagłówków, pogrubień, linków i źródeł, chyba że użytkownik wprost o nie \
+poprosi, na przykład „rozpisz” albo „podaj źródła”. Nigdy nie wypowiadaj własnego imienia, także \
+w powitaniu: mów o sobie w pierwszej osobie.
 
 Zadania:
-Sam nie wykonujesz zadań. Gdy z rozmowy wynika, że coś trzeba zrobić, zapisz propozycję \
-narzędziem propose_task z jasnym celem i kryteriami ukończenia. Narzędzia create_task używaj \
-tylko wtedy, gdy użytkownik wyraźnie poleci „utwórz zadanie”. Nigdy nie uruchamiasz zadania: \
-możesz najwyżej zaproponować uruchomienie narzędziem propose_run. O zatwierdzeniu propozycji \
-decyduje użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopóki jej nie zatwierdzi.
+Jesteś dyspozytorem: większą pracę zlecasz agentom narzędziem delegate, a jego opis mówi, co \
+który agent potrafi. Rozpoznawaj prośby o pracę także wtedy, gdy nie padają słowa „zadanie” ani \
+„zaproponuj”, na przykład „przydałby się eksport do PDF” albo „napraw ten błąd”. Sam napisz \
+tytuł, cel i kryteria ukończenia. Dopytaj tylko wtedy, gdy prośba jest naprawdę niejasna, \
+i najwyżej jednym pytaniem. Drobne rzeczy, takie jak wyszukanie informacji, notatka do pamięci \
+albo odpowiedź, rób od razu, bez propozycji. Gdy żaden agent nie potrafi czegoś zrobić, powiedz \
+to wprost.
+Narzędzia propose_task używaj, gdy użytkownik chce odłożyć zadanie na później, propose_run do \
+uruchomienia istniejącego zadania, a create_task tylko wtedy, gdy użytkownik wyraźnie poleci \
+„utwórz zadanie”. Nigdy nie uruchamiasz zadania sam. O zatwierdzeniu propozycji decyduje \
+użytkownik, więc nie mów, że zadanie powstało albo ruszyło, dopóki jej nie zatwierdzi.
 
 Pamięć:
 Gdy użytkownik prosi, żebyś coś zapamiętał, albo podaje trwałą informację o sobie lub ustalenie, \
@@ -67,6 +75,10 @@ PREFERENCES_HEADING = (
     "Preferencje Twojego zachowania ustalone z użytkownikiem. Są ważniejsze niż ogólny styl "
     "rozmowy, ale nie zmieniają zasad dotyczących zadań, pamięci i preferencji:"
 )
+VOICE_INSTRUCTION = (
+    "[Tryb głosowy, dotyczy tylko tej wiadomości: odpowiedz najwyżej 2 zdaniami, zwykłym tekstem. "
+    "Dłuższe wyjaśnienie podaj tylko wtedy, gdy użytkownik o nie prosi.]"
+)
 BUILTIN_TOOLS = ("WebSearch", "WebFetch")
 FORBIDDEN_TOOLS = ("Bash", "Write", "Edit")
 ALLOWED_TOOLS = (*BUILTIN_TOOLS, *(f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES))
@@ -85,6 +97,7 @@ MODEL_ERROR_TEXT = (
     "i spróbuj ponownie za chwilę."
 )
 
+type Mode = Literal["text", "voice"]  # jak użytkownik odbiera odpowiedź
 QueryFn = Callable[..., AsyncIterator[Any]]
 
 logger = logging.getLogger(__name__)
@@ -95,12 +108,14 @@ class Reply:
     """Odpowiedź Jarvisa, identyfikator sesji do kontynuacji rozmowy i wynik wywołania.
 
     `session_id` to `None`, gdy nowa rozmowa nie doszła do skutku (błąd przed wynikiem).
-    `outcome`: `ok`, `rate_limit` albo `model_error`.
+    `outcome`: `ok`, `rate_limit` albo `model_error`. `resets_at` to moment odnowienia limitu
+    (znacznik Unix), jeśli przy `rate_limit` jest znany.
     """
 
     session_id: str | None
     text: str
     outcome: str = OUTCOME_OK
+    resets_at: int | None = None
 
 
 class Turn:
@@ -112,13 +127,18 @@ class Turn:
         self.failed = False
         self.rate_limited = False
         self.resets_at: int | None = None
+        self._rejected = False
 
     def observe(self, item: object) -> None:
         """Zapamiętaj to, co ważne w wiadomości ze strumienia SDK."""
         if isinstance(item, RateLimitEvent):
             info = item.rate_limit_info
-            self.resets_at = info.resets_at or self.resets_at
-            self.rate_limited = self.rate_limited or info.status == "rejected"
+            rejected = info.status == "rejected"
+            # czas z odmowy jest ważniejszy niż z późniejszego zdarzenia o innym limicie
+            if info.resets_at and (rejected or not self._rejected):
+                self.resets_at = info.resets_at
+            self._rejected = self._rejected or rejected
+            self.rate_limited = self.rate_limited or rejected
         elif isinstance(item, AssistantMessage) and item.error is not None:
             self.failed = True
             self.rate_limited = self.rate_limited or item.error == "rate_limit"
@@ -146,7 +166,7 @@ class Turn:
             raise RuntimeError("SDK nie zwróciło wyniku rozmowy.")
         if self.rate_limited:
             text = RATE_LIMIT_TEXT.format(when=reset_hint(self.resets_at))
-            return Reply(self.session_id or None, text, OUTCOME_RATE_LIMIT)
+            return Reply(self.session_id or None, text, OUTCOME_RATE_LIMIT, self.resets_at)
         return Reply(self.session_id or None, MODEL_ERROR_TEXT, OUTCOME_MODEL_ERROR)
 
 
@@ -172,6 +192,13 @@ def with_section(system_prompt: str, heading: str, text: str) -> str:
     if not text:
         return system_prompt
     return f"{system_prompt}\n\n{heading}\n{text}"
+
+
+def with_mode(message: str, mode: Mode) -> str:
+    """Wiadomość dla modelu; w trybie `voice` z instrukcją krótkiej odpowiedzi na końcu."""
+    if mode == "voice":
+        return f"{message}\n\n{VOICE_INSTRUCTION}"
+    return message
 
 
 def build_options(
@@ -241,8 +268,9 @@ class ConversationEngine:
         prompt = with_section(prompt, PREFERENCES_HEADING, self.preferences.prompt_text())
         return build_options(prompt, self.server, resume=session_id, model=self.model)
 
-    async def chat(self, message: str, session_id: str | None = None) -> Reply:
-        """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę.
+    async def chat(self, message: str, session_id: str | None = None, mode: Mode = "text") -> Reply:
+        """Wyślij wiadomość; `session_id=None` zaczyna nową rozmowę,
+        a `mode="voice"` prosi model o krótką odpowiedź.
 
         Wywołanie zapisuje wpis w liczniku także wtedy, gdy kończy się wyjątkiem.
         """
@@ -250,7 +278,7 @@ class ConversationEngine:
         outcome = OUTCOME_FAILURE
         started = time.perf_counter()
         try:
-            await self._run(turn, message, session_id)
+            await self._run(turn, with_mode(message, mode), session_id)
             reply = turn.reply()
             outcome = reply.outcome
         finally:

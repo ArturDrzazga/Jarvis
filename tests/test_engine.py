@@ -12,6 +12,7 @@ from jarvis.decisions import DecisionLog
 from jarvis.engine import (
     DEFAULT_SYSTEM_PROMPT,
     PREFERENCES_HEADING,
+    VOICE_INSTRUCTION,
     ConversationEngine,
     load_system_prompt,
 )
@@ -21,6 +22,7 @@ from jarvis.preferences import JarvisPreferences
 from jarvis.profile import ProfileReader
 from jarvis.tasks import TaskStore
 from jarvis.usage import UsageLog
+from jarvis.voice.speech import EXPAND_QUESTION
 
 
 class FakeQuery:
@@ -89,15 +91,31 @@ def test_default_prompt_forbids_formatting_and_sources() -> None:
 
 
 def test_default_prompt_describes_conversation_style() -> None:
-    assert "1–3 zdaniach" in DEFAULT_SYSTEM_PROMPT
-    assert "zapytaj, czy rozwinąć" in DEFAULT_SYSTEM_PROMPT
+    assert "od razu na sedno, w 1–2 zdaniach" in DEFAULT_SYSTEM_PROMPT
+    assert f"nie rób wykładu: podaj samo sedno i zakończ pytaniem „{EXPAND_QUESTION}”" in (
+        DEFAULT_SYSTEM_PROMPT
+    )
+    assert "Dłużej odpowiadaj tylko wtedy, gdy użytkownik o to prosi" in DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_forbids_saying_own_name() -> None:
+    assert "Nigdy nie wypowiadaj własnego imienia" in DEFAULT_SYSTEM_PROMPT
+    assert DEFAULT_SYSTEM_PROMPT.count("Jarvis") == 1  # tylko przedstawienie roli
 
 
 def test_default_prompt_describes_proposals() -> None:
-    assert "propozycję narzędziem propose_task" in DEFAULT_SYSTEM_PROMPT
-    assert "create_task używaj tylko wtedy, gdy użytkownik wyraźnie" in DEFAULT_SYSTEM_PROMPT
+    assert "zlecasz agentom narzędziem delegate" in DEFAULT_SYSTEM_PROMPT
+    assert "Narzędzia propose_task używaj, gdy użytkownik chce odłożyć" in DEFAULT_SYSTEM_PROMPT
+    assert "create_task tylko wtedy, gdy użytkownik wyraźnie" in DEFAULT_SYSTEM_PROMPT
     assert "Nigdy nie uruchamiasz zadania" in DEFAULT_SYSTEM_PROMPT
     assert "propose_run" in DEFAULT_SYSTEM_PROMPT
+
+
+def test_default_prompt_describes_dispatching() -> None:
+    assert "gdy nie padają słowa „zadanie” ani „zaproponuj”" in DEFAULT_SYSTEM_PROMPT
+    assert "Sam napisz tytuł, cel i kryteria" in DEFAULT_SYSTEM_PROMPT
+    assert "najwyżej jednym pytaniem" in DEFAULT_SYSTEM_PROMPT
+    assert "rób od razu, bez propozycji" in DEFAULT_SYSTEM_PROMPT
 
 
 def test_default_prompt_limits_remembering() -> None:
@@ -129,6 +147,7 @@ def test_tool_list_is_exact(tmp_path: Path) -> None:
         [
             "WebSearch",
             "WebFetch",
+            "mcp__jarvis__delegate",
             "mcp__jarvis__propose_task",
             "mcp__jarvis__propose_run",
             "mcp__jarvis__create_task",
@@ -240,3 +259,17 @@ def test_missing_result_raises(tmp_path: Path) -> None:
     fake.messages = fake.messages[:1]
     with pytest.raises(RuntimeError):
         asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
+
+
+def test_text_mode_sends_message_unchanged(tmp_path: Path) -> None:
+    fake = FakeQuery()
+    asyncio.run(make_engine(tmp_path, fake).chat("Cześć"))
+    assert fake.calls[0][0] == "Cześć"
+
+
+def test_voice_mode_adds_short_answer_instruction(tmp_path: Path) -> None:
+    fake = FakeQuery()
+    asyncio.run(make_engine(tmp_path, fake).chat("Cześć", mode="voice"))
+    assert fake.calls[0][0] == f"Cześć\n\n{VOICE_INSTRUCTION}"
+    assert "najwyżej 2 zdaniami, zwykłym tekstem" in VOICE_INSTRUCTION
+    assert "tylko wtedy, gdy użytkownik o nie prosi" in VOICE_INSTRUCTION

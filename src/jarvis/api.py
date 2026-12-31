@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.conversations import ConversationLog, Source
 from jarvis.decisions import DecisionLog
-from jarvis.engine import ConversationEngine, Reply
+from jarvis.engine import ConversationEngine, Mode, Reply
 from jarvis.events import EventLog
 from jarvis.friday import FridayRunner, RunRefusedError
 from jarvis.guard import claude_settings_warnings, ensure_subscription_only
@@ -33,9 +33,12 @@ from jarvis.inbox import (
     ProposalDecidedError,
     ProposalFormatError,
     ProposalNotFoundError,
+    TaskDraft,
+    parse_delegation,
     parse_run_target,
     parse_task_draft,
 )
+from jarvis.limit_resume import LimitResumer
 from jarvis.log import setup_logging
 from jarvis.memory import Memory
 from jarvis.preferences import JarvisPreferences
@@ -45,9 +48,10 @@ from jarvis.report_base import ReportError, ReportRefusedError
 from jarvis.report_schedule import ReportScheduler
 from jarvis.reports import DailyReporter
 from jarvis.review import Reviewer
-from jarvis.runqueue import OUTCOME_INTERRUPTED, RunQueue, TaskRunner
+from jarvis.runqueue import OUTCOME_INTERRUPTED, FinishedRun, RunQueue, TaskRunner
 from jarvis.secret_filter import SecretFilter
 from jarvis.tasks import (
+    DEFAULT_AGENT,
     STATUSES,
     InvalidTransitionError,
     Task,
@@ -81,17 +85,21 @@ logger = logging.getLogger(__name__)
 class ChatEngine(Protocol):
     """To, czego usługa potrzebuje od silnika rozmowy (w testach atrapa)."""
 
-    async def chat(self, message: str, session_id: str | None = None) -> Reply:
+    async def chat(self, message: str, session_id: str | None = None, mode: Mode = "text") -> Reply:
         """Odpowiedz na wiadomość w nowej albo kontynuowanej rozmowie."""
         ...
 
 
 class ChatRequest(BaseModel):
-    """Wiadomość użytkownika; `session_id` kontynuuje rozmowę, `source` trafia do jej zapisu."""
+    """Wiadomość użytkownika.
+
+    `session_id` kontynuuje rozmowę, `source` trafia do jej zapisu, a `mode` do silnika.
+    """
 
     message: str = Field(min_length=1)
     session_id: str | None = None
     source: Source = "cli"
+    mode: Mode = "text"
 
 
 class ChatResponse(BaseModel):
@@ -131,21 +139,27 @@ def create_app(
     Bez tokenu są też pliki `/app` i opis API z FastAPI (`/docs`, `/redoc`, `/openapi.json`).
 
     `scheduler` działa w tle od startu do zatrzymania usługi; `None` wyłącza raporty automatyczne.
+    W tle działa też wznawianie zadań wstrzymanych przez limit (`LimitResumer`).
     """
     if not token:
         raise ValueError("Token usługi nie może być pusty.")
-    queue = RunQueue(
-        runner,
-        on_finish=lambda run: events.record_run(store, run.task_id, run.outcome, run.text),
-    )
+
+    def finished(run: FinishedRun) -> None:
+        events.record_run(store, run.task_id, run.outcome, run.text)
+        resumer.observe(run)
+
+    queue = RunQueue(runner, on_finish=finished)
+    resumer = LimitResumer(store, queue, events)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        watcher = asyncio.create_task(scheduler.watch()) if scheduler else None
+        watchers = [asyncio.create_task(resumer.watch())]
+        if scheduler:
+            watchers.append(asyncio.create_task(scheduler.watch()))
         yield
-        if watcher is not None:
+        for watcher in watchers:
             watcher.cancel()
-            await asyncio.wait([watcher])
+        await asyncio.wait(watchers)
         await queue.close()
 
     app = FastAPI(title="Jarvis", lifespan=lifespan)
@@ -188,7 +202,7 @@ def _protected_router(
     @router.post("/chat")
     async def chat(request: ChatRequest) -> ChatResponse:
         """Jedna tura rozmowy z Jarvisem."""
-        reply = await engine.chat(request.message, request.session_id)
+        reply = await engine.chat(request.message, request.session_id, request.mode)
         conversations.record(
             request.source, request.message, reply.text, reply.outcome, reply.session_id
         )
@@ -254,7 +268,7 @@ def _protected_router(
     # kliknięcia nie utworzą dwóch zadań ani nie odrzucą propozycji w trakcie zatwierdzania.
     @router.post("/inbox/{proposal_id}/approve")
     async def approve_proposal(proposal_id: str) -> dict[str, Any]:
-        """Zatwierdź propozycję: `task` tworzy zadanie, `run` przekazuje je Fridayowi.
+        """Zatwierdź propozycję: `task` tworzy zadanie, `run` uruchamia, `delegate` robi oba.
 
         Gdy skutku nie da się wykonać (np. brudne repo), propozycja zostaje `pending`.
         """
@@ -357,6 +371,8 @@ def _approve(
     elif proposal.type == "task":
         task = _create_proposed_task(store, proposal)
         _inbox_call(inbox.approve, proposal_id)
+    elif proposal.type == "delegate":
+        task, run = _delegate(inbox, store, queue, proposal)
     else:
         try:
             task_id = parse_run_target(proposal.content)
@@ -373,10 +389,36 @@ def _approve(
 def _create_proposed_task(store: TaskStore, proposal: Proposal) -> Task:
     """Utwórz zadanie `todo` z propozycji; niepoprawna treść → 409."""
     try:
-        draft = parse_task_draft(proposal.content)
-        return store.create(draft.title, draft.goal, draft.criteria, draft.notes)
+        return _create_task(store, parse_task_draft(proposal.content))
     except ValueError as exc:  # także ProposalContentError
         raise HTTPException(409, str(exc)) from None
+
+
+def _create_task(store: TaskStore, draft: TaskDraft, agent: str = DEFAULT_AGENT) -> Task:
+    return store.create(draft.title, draft.goal, draft.criteria, draft.notes, agent=agent)
+
+
+def _delegate(
+    inbox: InboxStore, store: TaskStore, queue: RunQueue, proposal: Proposal
+) -> tuple[Task, dict[str, Any]]:
+    """Utwórz zadanie z propozycji `delegate` i od razu dodaj je do kolejki.
+
+    Niepoprawna treść albo repozytorium niegotowe do pracy → 409, bez zadania i bez decyzji.
+    """
+    created: list[Task] = []
+
+    def create() -> str:
+        task = _create_task(store, delegation.draft, delegation.agent)
+        created.append(task)
+        _inbox_call(inbox.approve, proposal.id)
+        return task.id
+
+    try:
+        delegation = parse_delegation(proposal.content)
+        run = queue.submit_new(create)
+    except (ValueError, RunRefusedError) as exc:  # ValueError: także ProposalContentError
+        raise HTTPException(409, str(exc)) from None
+    return created[0], run
 
 
 def proposal_detail(proposal: Proposal) -> dict[str, Any]:

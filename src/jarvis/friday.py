@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, query
@@ -22,8 +23,17 @@ from jarvis.engine import (
     Reply,
     Turn,
 )
-from jarvis.review import CommitError, CommitFn, Reviewer, git_commit, run_git
+from jarvis.review import (
+    CLEAN_TREE,
+    CommitError,
+    CommitFn,
+    Reviewer,
+    git_commit,
+    run_git,
+    tree_state,
+)
 from jarvis.tasks import Task, TaskClaimError, TaskStore
+from jarvis.tasks.store import CHANGED_TEXT as TASK_CHANGED_TEXT
 from jarvis.tasks.store import NOT_TODO_TEXT
 from jarvis.toolguard import ENV_PROMPT_RULE, ENV_RULES, friday_hooks
 from jarvis.usage import UsageLog
@@ -85,11 +95,19 @@ NO_RESULT_TEXT = "Sesja Fridaya zakończyła się bez wyniku."
 INTERRUPTED_ENTRY = "Friday: przerwane: zatrzymano usługę lub anulowano zadanie"
 UNEXPECTED_TEXT = "Nieoczekiwany błąd runnera: {error}"
 LIMIT_MARK = "Friday: wstrzymano, powód: limit"
-LIMIT_ENTRY = LIMIT_MARK + "; sesja: {session}; ponowne `jarvis run` wznowi pracę"
+LIMIT_ENTRY = (
+    LIMIT_MARK + "; sesja: {session}; odnowienie: {resets}; zmiany: {tree}; "
+    "praca zostanie wznowiona automatycznie albo przez `jarvis run`"
+)
 NO_SESSION = "-"
+UNKNOWN = "nieznane"  # czas odnowienia limitu albo stan zmian w repozytorium
+RESET_FORMAT = "%Y-%m-%d %H:%M"
 RESUME_ENTRY = "Friday: wznowienie po limicie (sesja: {session})"
 LOG_ENTRY = re.compile(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} — (.*)")
-LIMIT_SESSION = re.compile(re.escape(LIMIT_MARK) + r"; sesja: (\S+);")
+# Druga część jest opcjonalna: starsze wpisy mają tylko sesję.
+LIMIT_DETAILS = re.compile(
+    re.escape(LIMIT_MARK) + r"; sesja: (\S+);(?: odnowienie: ([^;]+); zmiany: ([^;]+);)?"
+)
 
 BUSY_TEXT = "Friday pracuje już nad {task_id}. Poczekaj, aż skończy."
 NOT_READY_TEXT = "Nie można sprawdzić repozytorium {workdir}: {error}"
@@ -102,6 +120,10 @@ DIRTY_TEXT = (
     "Repozytorium {workdir} ma niezacommitowane zmiany. Zacommituj je albo odłóż "
     "(`git stash -u`) i spróbuj ponownie."
 )
+CHANGED_TEXT = (
+    "Repozytorium {workdir} ma inne zmiany niż w chwili, gdy limit wstrzymał zadanie. "
+    "Przywróć tamten stan albo zacommituj lub odłóż zmiany i spróbuj ponownie."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,18 +132,31 @@ class RunRefusedError(Exception):
     """Friday nie może teraz zacząć zadania; komunikat dla użytkownika (po polsku)."""
 
 
-CheckFn = Callable[[Path, str, bool], None]
+@dataclass(frozen=True)
+class LimitPause:
+    """Wstrzymanie zadania przez limit, odczytane z jego logu.
+
+    `session` to sesja Fridaya do wznowienia, `resets_at` czas odnowienia limitu (lokalny),
+    a `tree` stan zmian w repozytorium z tamtej chwili (`tree_state`). `None`: nieznane.
+    """
+
+    session: str | None
+    resets_at: datetime | None = None
+    tree: str | None = None
 
 
-def check_workdir(workdir: Path, branch: str, resuming: bool) -> None:
+CheckFn = Callable[[Path, str, LimitPause | None], None]
+
+
+def check_workdir(workdir: Path, branch: str, pause: LimitPause | None) -> None:
     """Sprawdź gałąź i czyste drzewo robocze; inaczej `RunRefusedError`.
 
-    `resuming` (wznowienie po limicie) pomija czystość drzewa: leży w nim niedokończona,
-    niezacommitowana praca Fridaya, którą wznowienie ma dokończyć.
+    Przy wznowieniu po limicie (`pause`) w drzewie może leżeć niedokończona praca Fridaya, ale
+    tylko dokładnie taka, jaką zostawił. Cudze zmiany trafiłyby do jego commita.
     """
     try:
         current = run_git(workdir, "branch", "--show-current").strip()
-        changes = run_git(workdir, "status", "--porcelain", "--untracked-files=normal").strip()
+        tree = tree_state(workdir)
     except CommitError as error:
         raise RunRefusedError(NOT_READY_TEXT.format(workdir=workdir, error=error)) from error
     if current != branch:
@@ -130,8 +165,10 @@ def check_workdir(workdir: Path, branch: str, resuming: bool) -> None:
                 workdir=workdir, current=current or DETACHED_HEAD, branch=branch
             )
         )
-    if changes and not resuming:
-        raise RunRefusedError(DIRTY_TEXT.format(workdir=workdir))
+    if tree == CLEAN_TREE or (pause is not None and tree == pause.tree):
+        return
+    text = DIRTY_TEXT if pause is None else CHANGED_TEXT
+    raise RunRefusedError(text.format(workdir=workdir))
 
 
 @dataclass(frozen=True)
@@ -216,23 +253,35 @@ def resume_prompt(task: Task) -> str:
     )
 
 
-def limit_pause(task: Task) -> tuple[bool, str | None]:
-    """Czy zadanie wstrzymał limit, i id sesji Fridaya do wznowienia (`None`, gdy brak).
+def limit_pause(task: Task) -> LimitPause | None:
+    """Szczegóły wstrzymania przez limit; `None`, gdy zadanie nie czeka na wznowienie.
 
     Rozstrzyga ostatni wpis logu inny niż zmiana statusu: musi to być znacznik limitu.
     """
     if task.status != "blocked":
-        return False, None
+        return None
     for line in reversed(task.log.splitlines()):
         entry = LOG_ENTRY.fullmatch(line.strip())
         if entry is None or entry.group(1).startswith("status: "):
             continue
-        found = LIMIT_SESSION.match(entry.group(1))
+        found = LIMIT_DETAILS.match(entry.group(1))
         if found is None:
-            return False, None
-        session = found.group(1)
-        return True, None if session == NO_SESSION else session
-    return False, None
+            return None
+        session, resets, tree = found.groups()
+        return LimitPause(
+            None if session == NO_SESSION else session,
+            _reset_time(resets),
+            None if tree == UNKNOWN else tree,
+        )
+    return None
+
+
+def _reset_time(text: str | None) -> datetime | None:
+    """Czas odnowienia z wpisu logu; nieznany albo zepsuty ręczną edycją → `None`."""
+    try:
+        return datetime.strptime(text or "", RESET_FORMAT)
+    except ValueError:
+        return None
 
 
 def one_line(text: str, limit: int = LOG_SUMMARY_LIMIT) -> str:
@@ -283,11 +332,15 @@ class FridayRunner:
         Wyjątki jak w `run`. `repo=False` pomija gałąź i czystość drzewa (zadanie do kolejki).
         """
         task = self.store.get(task_id)
-        paused, _ = limit_pause(task)
-        if task.status != "todo" and not paused:
+        pause = limit_pause(task)
+        if task.status != "todo" and pause is None:
             raise TaskClaimError(NOT_TODO_TEXT.format(task_id=task_id, status=task.status))
         if repo:
-            self._check_fn(self.workdir, self.branch, paused)
+            self._check_fn(self.workdir, self.branch, pause)
+
+    def check_repo(self) -> None:
+        """Sprawdź gałąź i czystość drzewa dla nowego zadania; inaczej `RunRefusedError`."""
+        self._check_fn(self.workdir, self.branch, None)
 
     async def run(self, task_id: str) -> RunResult:
         """Wykonaj zadanie `todo` albo wznów zadanie wstrzymane przez limit.
@@ -295,24 +348,42 @@ class FridayRunner:
         Brak zadania lub inny status → wyjątek z `TaskStore`. Inne zadanie w toku, zła gałąź
         lub brudne drzewo → `RunRefusedError`, a zadanie zostaje bez zmian.
         """
+        return await self._exclusive(task_id)
+
+    async def resume(self, task_id: str, pause: LimitPause) -> RunResult:
+        """Wznów zadanie tylko wtedy, gdy nadal wstrzymuje je `pause`; poza tym jak `run`.
+
+        Zadanie zmienione w międzyczasie (np. odblokowane) → `TaskClaimError`, bez zmian.
+        """
+        return await self._exclusive(task_id, pause)
+
+    async def _exclusive(self, task_id: str, expected: LimitPause | None = None) -> RunResult:
+        """Pilnuje, żeby naraz trwało jedno zadanie."""
         if self._current is not None:
             raise RunRefusedError(BUSY_TEXT.format(task_id=self._current))
         self._current = task_id
         try:
-            return await self._run(task_id)
+            return await self._run(task_id, expected)
         finally:
             self._current = None
 
-    async def _run(self, task_id: str) -> RunResult:
+    async def _run(self, task_id: str, expected: LimitPause | None) -> RunResult:
         """Warunki startu, `claim` i cała praca nad zadaniem."""
-        paused, session = limit_pause(self.store.get(task_id))
-        self._check_fn(self.workdir, self.branch, paused)
-        task = self.store.claim(task_id, resume_blocked=paused)
+        pause = limit_pause(self.store.get(task_id))
+        if expected is not None and pause != expected:
+            raise TaskClaimError(TASK_CHANGED_TEXT.format(task_id=task_id))
+        self._check_fn(self.workdir, self.branch, pause)
+        task = self.store.claim(
+            task_id,
+            resume_blocked=pause is not None,
+            unchanged=lambda current: limit_pause(current) == pause,
+        )
+        session = pause.session if pause else None
         try:
-            if paused:
+            if pause:
                 self.store.append_log(task_id, RESUME_ENTRY.format(session=session or NO_SESSION))
             self.store.append_log(task_id, f"Friday: start w {self.workdir}")
-            prompt = resume_prompt(task) if paused else task_prompt(task)
+            prompt = resume_prompt(task) if pause else task_prompt(task)
             deadline = asyncio.get_running_loop().time() + self.timeout
             reply = await self._work(task_id, prompt, session, deadline)
             result = self._finish(task_id, reply)
@@ -368,7 +439,10 @@ class FridayRunner:
             verdict = await reviewer.review(task, round_no, deadline)
             if verdict.outcome != OUTCOME_OK:
                 reason = f"recenzent: {verdict.outcome} — {verdict.text}"
-                return self._stop(task.id, reason, verdict.outcome, verdict.text, reply, round_no)
+                resets_at = verdict.resets_at
+                return self._stop(
+                    task.id, reason, verdict.outcome, verdict.text, reply, round_no, resets_at
+                )
             label = "APPROVED" if verdict.approved else "CHANGES_REQUESTED"
             self.store.append_log(
                 task.id,
@@ -384,7 +458,10 @@ class FridayRunner:
             reply = await self._work(task.id, prompt, reply.session_id, deadline)
             if reply.outcome != OUTCOME_OK:
                 reason = f"{reply.outcome} — {reply.text}"
-                return self._stop(task.id, reason, reply.outcome, reply.text, reply, round_no)
+                resets_at = reply.resets_at
+                return self._stop(
+                    task.id, reason, reply.outcome, reply.text, reply, round_no, resets_at
+                )
             self.store.append_log(task.id, f"Friday (poprawka {round_no}): {one_line(reply.text)}")
         reason = REJECTED_TEXT.format(rounds=MAX_REVIEW_ROUNDS)
         return self._stop(task.id, reason, OUTCOME_REJECTED, last_review, reply, MAX_REVIEW_ROUNDS)
@@ -402,10 +479,17 @@ class FridayRunner:
         return RunResult(task.id, status, OUTCOME_OK, reply.text, reply.session_id, rounds)
 
     def _stop(
-        self, task_id: str, reason: str, outcome: str, text: str, reply: Reply, rounds: int
+        self,
+        task_id: str,
+        reason: str,
+        outcome: str,
+        text: str,
+        reply: Reply,
+        rounds: int,
+        resets_at: int | None = None,
     ) -> RunResult:
         """Zablokuj zadanie w trakcie recenzji i zwróć wynik."""
-        status = self._block(task_id, reason, outcome, reply.session_id)
+        status = self._block(task_id, reason, outcome, reply.session_id, resets_at)
         return RunResult(task_id, status, outcome, text, reply.session_id, rounds)
 
     def _finish(self, task_id: str, reply: Reply) -> RunResult:
@@ -415,18 +499,34 @@ class FridayRunner:
             status = self.store.update_status(task_id, "review").status
         else:
             reason = f"{reply.outcome} — {reply.text}"
-            status = self._block(task_id, reason, reply.outcome, reply.session_id)
+            status = self._block(task_id, reason, reply.outcome, reply.session_id, reply.resets_at)
         return RunResult(task_id, status, reply.outcome, reply.text, reply.session_id)
 
     def _block(
-        self, task_id: str, reason: str, outcome: str = "", session_id: str | None = None
+        self,
+        task_id: str,
+        reason: str,
+        outcome: str = "",
+        session_id: str | None = None,
+        resets_at: int | None = None,
     ) -> str:
-        """Wpis o błędzie i status `blocked`; przy limicie także znacznik z sesją do wznowienia."""
+        """Wpis o błędzie i status `blocked`; przy limicie także znacznik z danymi do wznowienia."""
         self.store.append_log(task_id, f"Friday: błąd: {one_line(reason)}")
         if outcome == OUTCOME_RATE_LIMIT:
-            session = session_id or NO_SESSION
-            self.store.append_log(task_id, LIMIT_ENTRY.format(session=session))
+            self.store.append_log(task_id, self._limit_entry(session_id, resets_at))
         return self.store.update_status(task_id, "blocked").status
+
+    def _limit_entry(self, session_id: str | None, resets_at: int | None) -> str:
+        """Znacznik limitu: sesja, czas odnowienia i stan niedokończonych zmian."""
+        resets = UNKNOWN
+        if resets_at is not None:
+            resets = datetime.fromtimestamp(resets_at).strftime(RESET_FORMAT)
+        try:
+            tree = tree_state(self.workdir)
+        except CommitError as error:
+            logger.warning("Nie zapamiętano stanu repozytorium przy limicie: %s", error)
+            tree = UNKNOWN
+        return LIMIT_ENTRY.format(session=session_id or NO_SESSION, resets=resets, tree=tree)
 
     def _block_interrupted(self, task_id: str) -> None:
         """Zablokuj przerwane zadanie; już zakończone zostaje bez zmian, a własny błąd w logu."""

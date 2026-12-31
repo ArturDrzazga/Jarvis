@@ -95,10 +95,15 @@ Zajęcie zadania o statusie innym niż `todo` (także ponowne zajęcie) albo zad
 blokady istnieje, to błąd.
 
 Wyjątek: zadanie wstrzymane przez limit wywołań. Runner Fridaya zapisuje wtedy w logu wpis
-`Friday: wstrzymano, powód: limit; sesja: <id sesji lub -> …` i ustawia `blocked`. Jeśli jest to
-ostatni wpis logu (pomijając zmiany statusu), ponowne `jarvis run` zajmuje zadanie przez
-`blocked → todo → in_progress` pod tą samą blokadą i wznawia zapisaną sesję Fridaya. Każdy
-późniejszy wpis (np. notatka użytkownika) anuluje automatyczne wznowienie.
+`Friday: wstrzymano, powód: limit; sesja: <id sesji lub ->; odnowienie: <YYYY-MM-DD HH:MM lub
+nieznane>; zmiany: <skrót>; …` i ustawia `blocked`. Jeśli jest to ostatni wpis logu (pomijając zmiany
+statusu), wznowienie zajmuje zadanie przez `blocked → todo → in_progress` pod tą samą blokadą i
+kontynuuje zapisaną sesję Fridaya. Każdy późniejszy wpis (np. notatka użytkownika) je anuluje.
+
+Wznawia ponowne `jarvis run` albo sama usługa: po czasie `odnowienie`, a gdy jest nieznany, przy
+swoim starcie. `zmiany` to skrót niezacommitowanych zmian z chwili limitu (`czyste`, gdy ich nie
+było). Wznowienie rusza tylko przy takich samych zmianach albo czystym drzewie, żeby cudza praca nie
+trafiła do commita zadania.
 
 ### Przerwane zadania i odblokowanie
 

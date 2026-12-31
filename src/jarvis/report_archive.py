@@ -37,7 +37,7 @@ class ReportArchive:
         text = read_note(self._path(kind, name))
         try:
             return split_frontmatter(text, name)[1].strip()
-        except FrontmatterError:  # raport dzienny nie ma frontmattera
+        except FrontmatterError:  # starszy raport dzienny nie ma frontmattera
             return text
 
     def _names(self, kind: str) -> list[str]:

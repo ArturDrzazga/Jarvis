@@ -18,6 +18,7 @@ from jarvis.config import (
     load_private_dir,
     load_session_idle_min,
     load_settings,
+    load_tts_voice,
 )
 from jarvis.guard import ensure_subscription_only
 from jarvis.log import TELEGRAM_LOG_FILE_NAME, setup_logging
@@ -25,8 +26,12 @@ from jarvis.session import SessionIdle
 
 if TYPE_CHECKING:
     from jarvis.telegram import VoiceMessages
+    from jarvis.voice.barge import BargeIn
     from jarvis.voice.handsfree import HandsFreeLoop
     from jarvis.voice.ptt import VoiceLoop
+    from jarvis.voice.stt import Stt
+    from jarvis.voice.tts import Audio
+    from jarvis.voice.wake import WhisperNameDetector, WhisperWakeDetector
 
 MISSING_TOKEN_TEXT = "Brak JARVIS_LOCAL_TOKEN w pliku .env. Klient potrzebuje tokenu usługi."
 MISSING_TELEGRAM_TEXT = (
@@ -226,13 +231,18 @@ def say(
     output: Annotated[
         Path | None, typer.Option(help="Zapisz audio do pliku WAV zamiast odtwarzać.")
     ] = None,
+    voice_name: Annotated[
+        str | None,
+        typer.Option("--voice", help="Głos z `jarvis voices` (domyślnie JARVIS_TTS_VOICE)."),
+    ] = None,
 ) -> None:
     """Wypowiedz tekst lokalnym głosem (Piper), bez usługi."""
     from jarvis.voice import pronunciation, speech, tts  # import tu: ciężkie biblioteki
 
     try:
         lexicon = pronunciation.load_pronunciation(load_private_dir())
-        audio = tts.Tts().synthesize(lexicon.apply(speech.clean_for_speech(text)))
+        speaker = tts.Tts(tts.voice_path(voice_name or load_tts_voice()))
+        audio = speaker.synthesize(lexicon.apply(speech.clean_for_speech(text)))
         if output is not None:
             audio.save_wav(output)
             typer.echo(f"Zapisano {output} ({audio.duration_s:.1f} s).")
@@ -244,12 +254,34 @@ def say(
 
 
 @app.command()
+def voices() -> None:
+    """Wypisz pobrane głosy i odtwórz każdy tym samym zdaniem."""
+    from jarvis.voice import tts  # import tu: ciężkie biblioteki
+
+    names = tts.available_voices()
+    if not names:
+        typer.echo(
+            "Brak pobranych głosów. Uruchom: uv run python scripts/download_models.py", err=True
+        )
+        raise typer.Exit(1)
+    current = load_tts_voice()
+    try:
+        for name in names:
+            typer.echo(f"{name} (wybrany)" if name == current else name)
+            tts.play_sounddevice(tts.Tts(tts.voice_path(name)).synthesize(tts.SAMPLE_SENTENCE))
+    except tts.TtsError as exc:
+        _fail(exc)
+    except KeyboardInterrupt:
+        typer.echo("")
+
+
+@app.command()
 def voice(
     vad: Annotated[
         bool, typer.Option("--vad", help="Kończ nagranie samo, gdy zamilkniesz.")
     ] = False,
     wake: Annotated[
-        bool, typer.Option("--wake", help="Bez klawiatury: czekaj na „hey Jarvis” (zawiera --vad).")
+        bool, typer.Option("--wake", help="Bez klawiatury: czekaj na „Jarvis” (zawiera --vad).")
     ] = False,
 ) -> None:
     """Rozmowa głosowa: Enter zaczyna i kończy nagranie (--vad: kończy je cisza)."""
@@ -259,6 +291,7 @@ def voice(
 
     client = make_client()
     client.source = "voice"
+    client.mode = "voice"
     try:
         client.health()
         if wake:
@@ -273,43 +306,111 @@ def voice(
         client.close()
 
 
-def build_voice_loop(client: JarvisClient, vad: bool = False) -> VoiceLoop:
-    """Pętla głosowa: mikrofon, STT z `.env`, usługa przez `client`, głos Piper, opcjonalnie VAD."""
+def build_voice_loop(
+    client: JarvisClient, vad: bool = False, barge_in: BargeIn | None = None
+) -> VoiceLoop:
+    """Pętla głosowa: mikrofon, STT z `.env`, usługa przez `client`, głos Piper, opcjonalnie VAD.
+
+    `barge_in` pozwala przerwać mówienie.
+    """
     from jarvis.voice import pronunciation, ptt, speech, stt, tts
     from jarvis.voice.vad import SpeechEndDetector
 
     settings = load_settings()
-    speaker = tts.Tts()
+    speaker = tts.Tts(tts.voice_path(settings.tts_voice))
     lexicon = pronunciation.load_pronunciation(load_private_dir())
 
     def synthesize(sentence: str) -> tts.Audio:
         """Synteza zdania ze słownikiem wymowy; tekst na ekranie zostaje bez zmian."""
         return speaker.synthesize(lexicon.apply(sentence))
 
+    def speak(text: str) -> bool:
+        """Wypowiedz tekst; `True`, gdy ktoś go przerwał."""
+        if barge_in is not None:
+            return barge_in.speak(text, synthesize)
+        return speech.speak_sentences(text, synthesize, tts.play_sounddevice)
+
     return ptt.VoiceLoop(
         chat=client.chat,
         transcribe=stt.Stt.from_settings(settings).transcribe,
-        speak=lambda text: speech.speak_sentences(text, synthesize, tts.play_sounddevice),
+        speak=speak,
         recorder=ptt.SoundDeviceRecorder(),
         echo=typer.echo,
         new_detector=(lambda: SpeechEndDetector(settings.vad_silence_ms)) if vad else None,
         idle=SessionIdle(load_session_idle_min()),
+        max_sentences=settings.voice_max_sentences,
+        expand_words=settings.expand_words,
     )
 
 
 def build_hands_free_loop(client: JarvisClient) -> HandsFreeLoop:
-    """Tryb `--wake`: detektor „hey Jarvis” i sygnał wokół pętli głosowej z VAD."""
-    from jarvis.voice import handsfree, ptt, tts, wake
+    """Tryb `--wake`: detektor imienia, przerywanie i sygnał wokół pętli głosowej z VAD."""
+    from jarvis.voice import barge, handsfree, ptt, tts, wake
 
     settings = load_settings()
-    detector = wake.WakeWordDetector(settings.wake_threshold)
     listener = ptt.SoundDeviceRecorder(keep_audio=False)
+    detector: wake.WakeDetector
+    if settings.wake_engine == "openwakeword":
+        detector = wake.WakeWordDetector(settings.wake_threshold)
+        # Osobny model: wątek przerywania może kończyć pracę, gdy zaczyna się czuwanie.
+        interrupter = wake.WakeWordDetector(settings.wake_threshold)
+        barge_in = barge.BargeIn(listener, interrupter, tts.play_sounddevice, echo=typer.echo)
+        voice = build_voice_loop(client, vad=True, barge_in=barge_in)
+        phrase = handsfree.OPENWAKEWORD_PHRASE
+    else:
+        light = load_wake_stt(settings)
+        barge_in = barge.BargeIn(
+            listener,
+            build_whisper_interrupter(settings, light),
+            tts.play_sounddevice,
+            settings.wake_words,
+            echo=typer.echo,
+        )
+        voice = build_voice_loop(client, vad=True, barge_in=barge_in)
+        detector = build_whisper_wake(settings, light, voice.transcribe)
+        phrase = settings.wake_words[0].capitalize()
     return handsfree.HandsFreeLoop(
-        voice=build_voice_loop(client, vad=True),
+        voice=voice,
         wait_for_wake=lambda: wake.wait_for_wake_word(listener, detector),
         signal=lambda: tts.play_sounddevice(handsfree.signal_tone()),
         sleep_signal=lambda: tts.play_sounddevice(handsfree.signal_tone(handsfree.SLEEP_SIGNAL_HZ)),
         awake_timeout_s=settings.awake_timeout_s,
+        sleep_words=settings.sleep_words,
+        wake_phrase=phrase,
+    )
+
+
+def load_wake_stt(settings: Settings) -> Stt:
+    """Lekki model STT szukający imienia, wczytany od razu (pierwsze wezwanie nie czeka)."""
+    from jarvis.voice import stt
+
+    light = stt.Stt(settings.wake_stt_model, settings.stt_device, settings.stt_compute_type)
+    light.load()
+    return light
+
+
+def build_whisper_interrupter(settings: Settings, light: Stt) -> WhisperNameDetector:
+    """Detektor imienia działający w trakcie mówienia Jarvisa."""
+    from jarvis.voice import vad, wake
+
+    return wake.WhisperNameDetector(
+        light.transcribe,
+        lambda: vad.SpeechEndDetector(settings.vad_silence_ms),
+        settings.wake_words,
+    )
+
+
+def build_whisper_wake(
+    settings: Settings, light: Stt, transcribe_command: Callable[[Audio], str]
+) -> WhisperWakeDetector:
+    """Detektor imienia: szuka go lekki model, a treść po nim rozpoznaje `transcribe_command`."""
+    from jarvis.voice import vad, wake
+
+    return wake.WhisperWakeDetector(
+        light.transcribe,
+        transcribe_command,
+        lambda: vad.SpeechEndDetector(settings.vad_silence_ms),
+        settings.wake_words,
     )
 
 
@@ -355,7 +456,7 @@ def build_voice_messages(settings: Settings) -> VoiceMessages:
     from jarvis.voice import ogg, pronunciation, speech, stt, tts
 
     recognizer = stt.Stt.from_settings(settings)
-    speaker = tts.Tts()
+    speaker = tts.Tts(tts.voice_path(settings.tts_voice))
     lexicon = pronunciation.load_pronunciation(settings.private_dir)
 
     def synthesize(text: str) -> bytes:

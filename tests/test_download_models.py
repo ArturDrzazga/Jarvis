@@ -9,6 +9,8 @@ from types import ModuleType
 
 import pytest
 
+from jarvis.config import DEFAULT_TTS_VOICE
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "download_models.py"
 
 
@@ -37,10 +39,10 @@ class FakeFetch:
 
 
 def _expected_urls() -> list[str]:
-    return [f"{dm.PIPER_BASE_URL}/{name}" for name in dm.PIPER_FILES]
+    return [dm.piper_url(name) for name in dm.PIPER_FILES]
 
 
-def test_first_run_downloads_polish_piper_voice(tmp_path: Path) -> None:
+def test_first_run_downloads_polish_piper_voices(tmp_path: Path) -> None:
     fetch = FakeFetch()
 
     downloaded = dm.download_models(tmp_path, fetch=fetch)
@@ -49,9 +51,23 @@ def test_first_run_downloads_polish_piper_voice(tmp_path: Path) -> None:
     target = tmp_path / "piper"
     assert downloaded == [target / name for name in dm.PIPER_FILES]
     for name in dm.PIPER_FILES:
-        assert (target / name).read_bytes() == b"model" + f"{dm.PIPER_BASE_URL}/{name}".encode()
-    assert dm.PIPER_VOICE.startswith("pl_PL-")
-    assert set(dm.PIPER_FILES) == {f"{dm.PIPER_VOICE}.onnx", f"{dm.PIPER_VOICE}.onnx.json"}
+        assert (target / name).read_bytes() == b"model" + dm.piper_url(name).encode()
+    assert set(dm.PIPER_FILES) == {
+        f"pl_PL-{speaker}-medium{ext}"
+        for speaker in ("mc_speech", "gosia", "darkman")
+        for ext in (".onnx", ".onnx.json")
+    }
+
+
+def test_piper_url_matches_repository_layout() -> None:
+    assert dm.piper_url("pl_PL-mc_speech-medium.onnx.json") == (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+        "pl/pl_PL/mc_speech/medium/pl_PL-mc_speech-medium.onnx.json"
+    )
+
+
+def test_default_voice_is_downloaded() -> None:
+    assert DEFAULT_TTS_VOICE in dm.PIPER_VOICES
 
 
 def test_second_run_downloads_nothing(tmp_path: Path) -> None:
@@ -75,7 +91,7 @@ def test_only_missing_file_is_downloaded(tmp_path: Path) -> None:
     downloaded = dm.download_models(tmp_path, fetch=fetch)
 
     assert downloaded == [missing]
-    assert fetch.calls == [f"{dm.PIPER_BASE_URL}/{dm.PIPER_FILES[1]}"]
+    assert fetch.calls == [dm.piper_url(dm.PIPER_FILES[1])]
 
 
 def test_empty_file_is_downloaded_again(tmp_path: Path) -> None:
@@ -124,11 +140,11 @@ def test_main_reports_downloads_and_idempotent_rerun(
     monkeypatch.setattr(dm, "fetch_url", fetch)
 
     assert dm.main() == 0
-    assert capsys.readouterr().out.count("Pobrano:") == 2
+    assert capsys.readouterr().out.count("Pobrano:") == 6
 
     assert dm.main() == 0
     assert "Modele są już pobrane" in capsys.readouterr().out
-    assert len(fetch.calls) == 2
+    assert len(fetch.calls) == 6
 
 
 def test_main_reports_error_in_polish(

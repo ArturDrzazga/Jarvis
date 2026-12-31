@@ -47,8 +47,10 @@ from jarvis.telegram_inbox import InboxPanel
 from jarvis.voice import tts
 from jarvis.voice.ogg import decode_ogg, encode_ogg
 from jarvis.voice.stt import Stt, SttError
-from jarvis.voice.tts import DEFAULT_MODEL_PATH, Audio, NoSpeechError, Tts, TtsError
+from jarvis.voice.tts import Audio, NoSpeechError, Tts, TtsError, voice_path
 
+# Głos, na którym powstały testy z prawdziwymi modelami (niezależny od domyślnego).
+REFERENCE_VOICE = voice_path("pl_PL-darkman-medium")
 TOKEN = "123456:bardzo-tajny-token"
 OWNER = 42
 STRANGER = 666
@@ -151,10 +153,14 @@ class FakeChat:
 
     def __init__(self, *replies: dict[str, Any] | Exception) -> None:
         self.calls: list[tuple[str, str | None]] = []
+        self.modes: list[str | None] = []
         self._replies = iter(replies)
 
-    def __call__(self, message: str, session_id: str | None) -> dict[str, Any]:
+    def __call__(
+        self, message: str, session_id: str | None, mode: str | None = None
+    ) -> dict[str, Any]:
         self.calls.append((message, session_id))
+        self.modes.append(mode)
         reply = next(self._replies)
         if isinstance(reply, Exception):
             raise reply
@@ -428,6 +434,14 @@ def test_voice_message_is_transcribed_and_answered_with_text() -> None:
     assert any(isinstance(call, SendChatAction) for call in session.calls)
 
 
+def test_only_voice_messages_use_voice_mode() -> None:
+    chat = FakeChat(_reply(), _reply())
+    voice = telegram.VoiceMessages(lambda data: "Hej")
+    _feed(_voice(), chat=chat, session=_voice_session(), voice=voice)
+    _feed(_message("Hej"), chat=chat)
+    assert chat.modes == ["voice", None]  # `None`: domyślny tryb klienta, czyli `text`
+
+
 def test_voice_reply_follows_text() -> None:
     voice = telegram.VoiceMessages(lambda data: "Hej", lambda text: text.encode())
     session = _feed(
@@ -498,6 +512,8 @@ def _voice_settings(private_dir: Path, voice_reply: bool = True) -> Any:
         private_dir=private_dir,
         stt_model="small",
         stt_device="cpu",
+        stt_compute_type=None,
+        tts_voice=REFERENCE_VOICE.stem,
         telegram_voice_reply=voice_reply,
     )
 
@@ -507,6 +523,7 @@ def test_voice_messages_use_stt_cleaning_and_pronunciation(
 ) -> None:
     heard: list[Audio] = []
     spoken: list[str] = []
+    models: list[Path] = []
 
     def transcribe(self: Stt, audio: Audio) -> str:
         heard.append(audio)
@@ -514,6 +531,7 @@ def test_voice_messages_use_stt_cleaning_and_pronunciation(
 
     def synthesize(self: Tts, text: str) -> Audio:
         spoken.append(text)
+        models.append(self._model_path)
         return TONE
 
     monkeypatch.setattr(Stt, "transcribe", transcribe)
@@ -525,6 +543,7 @@ def test_voice_messages_use_stt_cleaning_and_pronunciation(
     assert voice.synthesize is not None
     assert decode_ogg(voice.synthesize("To **GitHub**.")).pcm
     assert spoken == ["To githab."]
+    assert models == [REFERENCE_VOICE]  # głos z ustawień
 
 
 def test_voice_reply_can_be_disabled(tmp_path: Path) -> None:
@@ -533,9 +552,9 @@ def test_voice_reply_can_be_disabled(tmp_path: Path) -> None:
 
 @pytest.mark.slow
 def test_whole_voice_path_with_real_models(tmp_path: Path) -> None:
-    if not DEFAULT_MODEL_PATH.is_file():
+    if not REFERENCE_VOICE.is_file():
         pytest.fail("Brak modelu: uruchom uv run python scripts/download_models.py")
-    question = encode_ogg(Tts().synthesize("Utwórz zadanie testowe."))
+    question = encode_ogg(Tts(REFERENCE_VOICE).synthesize("Utwórz zadanie testowe."))
     voice = cli.build_voice_messages(_voice_settings(tmp_path))
     chat = FakeChat(_reply("Zadanie zostało utworzone."))
     session = _feed(_voice(), chat=chat, session=_voice_session(question), voice=voice)
@@ -772,6 +791,8 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., li
             private_dir=tmp_path,
             stt_model="small",
             stt_device="cpu",
+            stt_compute_type=None,
+            tts_voice=REFERENCE_VOICE.stem,
             telegram_voice_reply=False,
             secret_values=frozenset({TOKEN}),
         )

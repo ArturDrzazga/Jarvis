@@ -384,6 +384,16 @@ def test_generated_daily_report_is_removable(setup: Setup) -> None:
     assert setup.rotate() == ["2026-11-01.md"]
 
 
+def test_daily_report_with_own_properties_is_kept(setup: Setup) -> None:
+    setup.now = datetime(2026, 11, 1, 21, 0)
+    path = asyncio.run(setup.reporter.generate())
+    setup.now = NOW
+    text = path.read_text(encoding="utf-8").replace("\ndo: ", "\ntags: [ważne]\ndo: ")
+    path.write_text(text, encoding="utf-8")
+    setup.add_daily(span("2026-11-02", 30))
+    assert setup.rotate() == []
+
+
 def test_daily_report_rotates_old_ones(setup: Setup) -> None:
     setup.add_daily(span("2026-11-29", 30))  # do 28.12
     path = asyncio.run(setup.reporter.generate())

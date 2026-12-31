@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from jarvis.agents import AGENTS
 from jarvis.frontmatter import (
     FRONTMATTER_DELIMITER,
     FrontmatterError,
@@ -23,12 +24,13 @@ from jarvis.tasks.parser import TaskFormatError, parse_sections
 
 INBOX_DIR = "00 Inbox"
 ARCHIVE_DIR = "Archiwum"
-PROPOSAL_TYPES = ("task", "run", "other")
+PROPOSAL_TYPES = ("task", "run", "delegate", "other")
 PROPOSAL_STATUSES = ("pending", "approved", "rejected")
 KNOWN_FIELDS = ("id", "type", "status", "created", "decided")
 ID_PATTERN = re.compile(r"P-\d{4}")
 TIME_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?")
 TITLE_PREFIX = "# "
+AGENT_PREFIX = "Agent: "
 RUN_TARGET = re.compile(r"T-\d{4}(?!\w)")
 
 logger = logging.getLogger(__name__)
@@ -77,6 +79,14 @@ class TaskDraft:
     notes: str = ""
 
 
+@dataclass(frozen=True)
+class Delegation:
+    """Zlecenie z propozycji typu `delegate`: agent z rejestru i zadanie dla niego."""
+
+    agent: str
+    draft: TaskDraft
+
+
 def parse_task_draft(content: str) -> TaskDraft:
     """Odczytaj zadanie z propozycji `task`: linia `# Tytuł` i sekcje jak w notatce zadania.
 
@@ -116,6 +126,32 @@ def format_task_draft(draft: TaskDraft) -> str:
             "Treść zadania nie może zawierać linii zaczynających się od '## '; "
             "użyj '### ' albo zwykłego tekstu."
         )
+    return content
+
+
+def parse_delegation(content: str) -> Delegation:
+    """Odczytaj zlecenie z propozycji `delegate`: jak `task`, z linią `Agent: nazwa` po tytule.
+
+    Rzuca `ProposalContentError`, gdy zadanie jest niepełne albo agenta nie ma w rejestrze.
+    """
+    heading, _, body = content.strip().partition("\n")
+    agent_line, _, sections = body.strip().partition("\n")
+    if not agent_line.startswith(AGENT_PREFIX):
+        raise ProposalContentError("Zlecenie musi mieć pod tytułem linię 'Agent: nazwa'.")
+    agent = agent_line.removeprefix(AGENT_PREFIX).strip()
+    if agent not in AGENTS:
+        raise ProposalContentError(f"Nieznany agent {agent!r}. Dostępni: {', '.join(AGENTS)}.")
+    return Delegation(agent, parse_task_draft(f"{heading}\n{sections}"))
+
+
+def format_delegation(delegation: Delegation) -> str:
+    """Zapisz zlecenie jako treść propozycji `delegate`, którą odczyta `parse_delegation`.
+
+    Rzuca `ProposalContentError` jak `format_task_draft` i dla agenta spoza rejestru.
+    """
+    heading, _, sections = format_task_draft(delegation.draft).partition("\n")
+    content = f"{heading}\n\n{AGENT_PREFIX}{delegation.agent}\n{sections}"
+    parse_delegation(content)
     return content
 
 

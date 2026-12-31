@@ -21,6 +21,7 @@ from jarvis.report_base import (
     ReportError,
     ReportModel,
     ReportRefusedError,
+    daily_reports,
     has_only_generated_parts,
     section,
     write_report,
@@ -34,7 +35,6 @@ EMPTY_SECTION = "Brak."
 # raport dzienny zmieniony po napisaniu miesięcznego.
 DAYS_FIELD = "dni"
 UNKNOWN_DAYS = "00-nieznane"  # raport bez listy dni: poprzednia wersja zawsze zostaje źródłem
-DAY_FILE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})\.md")
 WORD = re.compile(r"\s*\S+")
 
 SYSTEM_PROMPT = """\
@@ -93,7 +93,7 @@ class MonthlyReporter:
         „Rozmowy” też zostaje, bo miesięczny ich nie ujmuje. `keep` nie jest usuwany.
         """
         async with self._lock:
-            reports = self._daily_reports()
+            reports = daily_reports(self.daily_dir)
             old = [day for day in sorted(reports)[:-DAILY_KEPT] if reports[day] != keep]
             old = [day for day in old if _is_removable(reports[day], day)]
             removed: list[str] = []
@@ -130,7 +130,9 @@ class MonthlyReporter:
 
     async def _generate(self, month: str) -> Path:
         """Zbierz sekcje „Rozmowy” z dni miesiąca, poproś model o raport i go zapisz."""
-        reports = {d: p for d, p in sorted(self._daily_reports().items()) if _month(d) == month}
+        reports = {
+            d: p for d, p in sorted(daily_reports(self.daily_dir).items()) if _month(d) == month
+        }
         if not reports:
             raise ReportRefusedError(NO_DAYS_TEXT.format(month=month))
         texts = {day: section(path, CONVERSATIONS_HEADING) for day, path in reports.items()}
@@ -178,13 +180,6 @@ class MonthlyReporter:
         sections = _parse_sections(await self._model.ask(SYSTEM_PROMPT, prompt))
         return {name: self._model.clean(text) for name, text in sections.items()}
 
-    def _daily_reports(self) -> dict[date, Path]:
-        """Pliki `YYYY-MM-DD.md` z `Dzienne/`; inne pliki są pomijane."""
-        if not self.daily_dir.is_dir():
-            return {}
-        days = ((_file_day(path), path) for path in self.daily_dir.iterdir())
-        return {day: path for day, path in days if day is not None}
-
     def _path(self, month: str) -> Path:
         return self.dir / f"{month}.md"
 
@@ -200,17 +195,6 @@ def _month(day: date) -> str:
 def _mark(day: date, text: str) -> str:
     """Znacznik dnia w raporcie miesięcznym: numer dnia i skrót treści „Rozmów”."""
     return f"{day:%d}-{hashlib.sha256(text.encode()).hexdigest()[:12]}"
-
-
-def _file_day(path: Path) -> date | None:
-    """Dzień z nazwy raportu dziennego; `None`, gdy to inny plik."""
-    match = DAY_FILE.fullmatch(path.name)
-    if match is None or not path.is_file():
-        return None
-    try:
-        return date.fromisoformat(match[1])
-    except ValueError:
-        return None
 
 
 def _is_removable(path: Path, day: date) -> bool:

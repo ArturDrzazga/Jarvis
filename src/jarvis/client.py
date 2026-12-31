@@ -25,9 +25,11 @@ class JarvisClient:
     """Wywołania endpointów usługi Jarvisa.
 
     `source` mówi usłudze, skąd jest rozmowa: `cli`, `voice` albo `telegram`.
+    `mode` to domyślny tryb rozmowy: `text` albo `voice` (krótka odpowiedź do odczytania).
     """
 
     source = "cli"
+    mode = "text"
 
     def __init__(self, base_url: str, token: str, transport: httpx.BaseTransport | None = None):
         self._http = httpx.Client(
@@ -45,9 +47,16 @@ class JarvisClient:
         """Sprawdź, czy usługa działa: `{status}`."""
         return self._request("GET", "/health")
 
-    def chat(self, message: str, session_id: str | None = None) -> dict[str, Any]:
-        """Jedna tura rozmowy: `{session_id, text, outcome}`."""
-        body = {"message": message, "session_id": session_id, "source": self.source}
+    def chat(
+        self, message: str, session_id: str | None = None, mode: str | None = None
+    ) -> dict[str, Any]:
+        """Jedna tura rozmowy: `{session_id, text, outcome}`; bez `mode` działa tryb klienta."""
+        body = {
+            "message": message,
+            "session_id": session_id,
+            "source": self.source,
+            "mode": mode or self.mode,
+        }
         return self._request("POST", "/chat", json=body, timeout=CHAT_TIMEOUT)
 
     def list_tasks(self, status: str | None = None) -> list[dict[str, Any]]:
